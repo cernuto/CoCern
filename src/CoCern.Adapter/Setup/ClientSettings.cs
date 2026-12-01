@@ -413,6 +413,18 @@ internal static class ClientSettings
             (args.Length == 7 ? SamePath(args[0], typeof(ClientSettings).Assembly.Location) : args[1] == "--dev-launch" && IsDeployedLauncher(args[0], args[2]));
     }
 
+    /// <summary>The deployment root of a native Codex entry that runs through the development launcher; null for any other launch.</summary>
+    internal static string? NativeDevelopmentRoot(string path, string folder, string profile)
+    {
+        if (!IsNativeCodex(path, folder, profile)) return null;
+        var original = ReadAll(path)!;
+        var text = Strict.GetString(original, Bom(original), original.Length - Bom(original));
+        var reader = new TomlReader(text);
+        if (!reader.HasCoCern()) return null;
+        var arguments = reader.Assignments.Single(item => item.Table.SequenceEqual(new[] { Table, Name }) && item.Key.SequenceEqual(new[] { "args" }));
+        return ParseArgumentArray(text[arguments.ValueStart..arguments.ValueEnd]) is { Length: 9 } args ? args[2] : null;
+    }
+
     internal static bool UsesCurrentNativeCodexImage(string path, string folder, string profile)
     {
         if (!IsNativeCodex(path, folder, profile)) return false;
