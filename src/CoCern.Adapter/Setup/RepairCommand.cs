@@ -198,6 +198,11 @@ internal static class RepairCommand
         var skillNeeded = codexOwned && CodexNativeSetup.CanRepairWorkflowSkill(env.Profile);
         var metadataNeeded = codexOwned && CodexNativeSetup.NeedsCurrentNativeCandidateRefresh(codexProfile, nodeEnvironment);
         if (codexOwned) AddNativeChecks(checks, native, env.Profile);
+        // A helper update rewrites trusted hook commands, so ordinary Repair only previews it; applying it
+        // stays the explicit --refresh-native step followed by the user's own hook review in Codex.
+        if (codexOwned && ClientSettings.HasNativeCodexLaunch(Path.Combine(codexProfile, "config.toml")) && PreviewNativeRefresh(folder, codexProfile, env))
+            checks.Add(new() { Id = "codex-native-helper", Name = "Existing native Codex helper", State = "warning", Repairable = false,
+                Detail = "This package can update the owned native helper. Run --repair --refresh-native --data-dir \"" + folder + "\" with --check to preview, then without it; the changed hook commands then need review in Codex." });
         if (claudeOwned)
         {
             var launch = ClientSettings.PlanOwnedJsonLaunch(Path.Combine(env.Profile, ".claude.json"), env.DotnetPath, env.AdapterDll);
@@ -236,6 +241,13 @@ internal static class RepairCommand
         }
         return new() { Checks = checks.ToArray(), PlannedChanges = proposed.ToArray(), AppliedChanges = applied.ToArray(), RepairPerformed = !check,
             NextAction = "Open or resume a chat in an authorized repository to use CoCern. Existing native connections retain their native verification requirements. Enrollment credentials and existing sessions were preserved." };
+    }
+
+    private static bool PreviewNativeRefresh(string folder, string profile, SetupEnvironment env)
+    {
+        try { return CodexNativeSetup.RefreshEnrolledNative(folder, profile, env.DotnetPath, env.AdapterDll, env.Clock, check: true); }
+        catch (Exception error) when (error is ClientSettingsException or IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or System.Security.SecurityException)
+        { return false; }
     }
 
     internal static bool OwnsNodeEntry(IReadOnlyDictionary<string, string> variables, string folder) =>

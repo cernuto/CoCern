@@ -145,6 +145,25 @@ internal static class CodexNativeSetup
         return JsonNode.DeepEquals(actual, target);
     }
 
+    private static string? ConfiguredDevelopmentRoot(string config, string folder, string profile)
+    {
+        try { return ClientSettings.NativeDevelopmentRoot(config, folder, profile); }
+        catch (Exception error) when (OptionalSetupError(error)) { return null; }
+    }
+
+    // The module version of the helper a native entry launches: the development deployment's current
+    // adapter, or a literal package image. Null when it cannot be determined.
+    private static string? ConfiguredHelperVersion(string config, string folder, string profile, string? developmentRoot)
+    {
+        try
+        {
+            if (developmentRoot is not null)
+                return HelperVersion(Development.AdapterDeployment.AdapterPath(developmentRoot, Development.AdapterDeployment.Read(developmentRoot)));
+            return ClientSettings.ReadNativeCodexImage(config, folder, profile) is { } launch ? HelperVersion(launch.Image) : null;
+        }
+        catch (Exception error) when (OptionalSetupError(error)) { return null; }
+    }
+
     private static string? HelperVersion(string image)
     {
         try
@@ -389,7 +408,12 @@ internal static class CodexNativeSetup
         initial = initial with { SkillInstalled = File.Exists(skill) && new FileInfo(skill).Length < 65536 && File.ReadAllText(skill) == SkillText() };
         var folder = ConnectionFolder(environment, cacheRoot);
         if (folder is null) return initial;
-        var registration = NativeRegistration.Read(Path.Combine(folder, "native-client-codex.candidate.json"), "codex", folder, profile);
+        // Judge the candidate against the helper Codex actually launches. The inspecting process (the
+        // hub, or a newer package running Repair) is often a different build from the configured one.
+        var config = Path.Combine(profile, "config.toml");
+        var developmentRoot = ConfiguredDevelopmentRoot(config, folder, profile);
+        var helper = ConfiguredHelperVersion(config, folder, profile, developmentRoot) ?? typeof(NativeRegistration).Assembly.ManifestModule.ModuleVersionId.ToString("D");
+        var registration = NativeRegistration.Read(Path.Combine(folder, "native-client-codex.candidate.json"), "codex", folder, profile, helper);
         if (registration is null)
         {
             var candidatePath = Path.Combine(folder, "native-client-codex.candidate.json");
@@ -403,10 +427,14 @@ internal static class CodexNativeSetup
                 {
                     using var old = JsonDocument.Parse(File.ReadAllBytes(candidatePath));
                     var version = ChatLocators.Text(old.RootElement, "helperVersion");
-                    if (Guid.TryParseExact(version, "D", out _) && version != typeof(NativeRegistration).Assembly.ManifestModule.ModuleVersionId.ToString("D") &&
+                    if (Guid.TryParseExact(version, "D", out _) && version != helper &&
                         NativeRegistration.Read(candidatePath, "codex", folder, profile, version) is not null)
-                        return initial with { State = "setup_required", Summary = "Native candidate uses an older helper", Detail = "native_helper_outdated",
-                            NextAction = "Use the owned native helper update for this profile, then obtain fresh installed-client permission evidence before activation." };
+                        return initial with { State = "setup_required", Summary = "Native candidate does not match the configured helper", Detail = "native_helper_outdated",
+                            NextAction = developmentRoot is not null
+                                ? "Redeploy the development adapter (start the CoCern.Host debug profile, or run --dev-setup). It restages this candidate for the deployed helper and keeps the trusted hook command; then refresh Connect."
+                                : environment.ContainsKey("COCERN_NODE_DIR")
+                                    ? "From the package that should run this connection, preview and then run --repair --refresh-native --data-dir \"" + folder + "\". Review the changed CoCern hooks in Codex afterwards; trust is never approved automatically."
+                                    : "Use the owned native helper update for this profile, then obtain fresh installed-client permission evidence before activation." };
                 }
             }
             catch (Exception error) when (OptionalSetupError(error)) { }

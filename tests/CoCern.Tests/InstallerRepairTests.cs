@@ -65,7 +65,9 @@ public sealed class InstallerRepairTests
             Assert.Equal("synthetic-credential", File.ReadAllText(token));
             Assert.Contains("admin", File.ReadAllText(config));
             Assert.True(File.Exists(CodexNativeSetup.SkillPath(profile)));
-            Assert.False(File.Exists(Path.Combine(profile, ".codex", "hooks.json")));
+            // Connect owns Codex's turn hooks since 2026-11-25; Repair must still never install native hooks.
+            var codexHooks = Path.Combine(profile, ".codex", "hooks.json");
+            Assert.False(File.Exists(codexHooks) && File.ReadAllText(codexHooks).Contains("--native-hook", StringComparison.Ordinal));
             Assert.DoesNotContain("--native-client", File.ReadAllText(config));
             Assert.DoesNotContain("missing-codex-adapter", File.ReadAllText(config));
             Assert.True(ClientSettings.IsStandardCodexLaunchAvailable(config));

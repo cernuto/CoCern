@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using CoCern.Adapter;
 using CoCern.Adapter.Node;
 using CoCern.Adapter.Setup;
+using CoCern.Contracts.Dashboard;
 using Xunit;
 
 namespace CoCern.Tests;
@@ -388,6 +389,61 @@ public sealed class CodexNativeSetupTests
         Assert.False(NativeStartupEvidence.HasReachableRoute(Directory("own", "another-repo", "codex", true), handle));
         Assert.False(NativeStartupEvidence.HasReachableRoute(Directory("own", "repo", "claude", true), handle));
         Assert.False(NativeStartupEvidence.HasReachableRoute(Directory("own", "repo", "codex", false), handle));
+    }
+
+    [Fact]
+    public void Development_native_inspection_judges_the_candidate_against_the_deployed_helper_not_the_inspecting_build()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cocern-native-deployed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var profile = Path.Combine(root, ".codex"); var config = Path.Combine(profile, "config.toml");
+            var token = Path.Combine(root, "token"); var cache = Path.Combine(root, "cache");
+            NodeState.WritePrivately(token, "synthetic-deployed-helper-token"u8.ToArray());
+            var environment = new Dictionary<string, string> { ["COCERN_TOKEN_FILE"] = token, ["COCERN_URL"] = "http://127.0.0.1:9/" };
+            var adapter = typeof(AdapterOptions).Assembly.Location;
+            ClientSettings.PlanCodex(config, "dotnet", adapter, environment).Apply(TimeProvider.System);
+            var candidatePath = ClientSettings.StageLocalNativeCandidate("codex", "dotnet", adapter, environment, cache, clientProfile: profile)!;
+            var folder = Path.GetDirectoryName(candidatePath)!;
+            // A deployed helper that is a different build from the one running this inspection, as when the hub inspects a chat's adapter.
+            var build = Path.Combine(root, "build"); Directory.CreateDirectory(build);
+            File.Copy(typeof(DashboardCodexReadiness).Assembly.Location, Path.Combine(build, "CoCern.Adapter.dll"));
+            File.WriteAllText(Path.Combine(build, "CoCern.Adapter.deps.json"), "{}");
+            File.WriteAllText(Path.Combine(build, "CoCern.Adapter.runtimeconfig.json"), "{}");
+            var deployment = Path.Combine(root, "deployment");
+            var deployed = CoCern.Adapter.Development.AdapterDeployment.AdapterPath(deployment, CoCern.Adapter.Development.AdapterDeployment.Publish(build, deployment));
+            ClientSettings.PlanNativeCodex(config, "dotnet", deployed, folder, profile, deployment).Apply(TimeProvider.System);
+            Assert.Equal(deployment, ClientSettings.NativeDevelopmentRoot(config, folder, profile));
+            string deployedVersion;
+            using (var stream = File.OpenRead(deployed)) using (var image = new System.Reflection.PortableExecutable.PEReader(stream))
+            {
+                var metadata = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(image);
+                deployedVersion = metadata.GetGuid(metadata.GetModuleDefinition().Mvid).ToString("D");
+            }
+            Assert.NotEqual(typeof(NativeRegistration).Assembly.ManifestModule.ModuleVersionId.ToString("D"), deployedVersion);
+            void Stamp(string version)
+            {
+                var candidate = JsonNode.Parse(File.ReadAllBytes(candidatePath))!.AsObject();
+                candidate["helperVersion"] = version; candidate.Remove("definition");
+                candidate["definition"] = NativeCheckout.Hash(NativeJoinHook.Canonical(JsonSerializer.SerializeToElement(candidate)));
+                NodeState.WritePrivately(candidatePath, JsonSerializer.SerializeToUtf8Bytes(candidate));
+            }
+
+            Stamp(deployedVersion);
+            var matching = CodexNativeSetup.Inspect(root, profile, environment, cache);
+            Assert.NotEqual("native_helper_outdated", matching.Detail);
+            Assert.NotEqual("native_private_connection_required", matching.Detail);
+
+            Stamp(Guid.NewGuid().ToString("D"));
+            var candidateBytes = File.ReadAllBytes(candidatePath); var configBytes = File.ReadAllBytes(config);
+            var stale = CodexNativeSetup.Inspect(root, profile, environment, cache);
+            Assert.Equal("native_helper_outdated", stale.Detail);
+            Assert.Contains("--dev-setup", stale.NextAction);
+            Assert.Equal(candidateBytes, File.ReadAllBytes(candidatePath));
+            Assert.Equal(configBytes, File.ReadAllBytes(config));
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     [Fact]
