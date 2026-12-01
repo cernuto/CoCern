@@ -31,7 +31,7 @@ internal sealed class MessageTools(Aggregates aggregates, IMachineDirectory dire
     }
 
     /// <summary>What a receipt says when the recipient cannot be woken now.</summary>
-    internal const string NoRouteNote = "The recipient has no live wake route now: the message is stored and read at its next turn or inbox check. Keep working and do not wait or poll for a reply.";
+    internal const string NoRouteNote = "The recipient is busy or offline and cannot be woken now: the message is stored and read at its next turn or inbox check. Keep working and do not wait or poll for a reply.";
 
     /// <summary>
     /// Whether the recipient can be woken now, said with the message's receipt as <c>recipientReachable</c>. A sender reads <c>delivery: pending</c>
