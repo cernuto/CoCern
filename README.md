@@ -83,7 +83,7 @@ Run one hub on your PC and connect the apps you use. Add other PCs when you need
 - **Standing rules.** A board's approved instructions and active grants, delivered at session open and again only when the revision changes. Pending proposals deliver nothing; approve or dismiss them on the dashboard.
 - **Search.** Tasks, notes and messages, by keyword (SQLite full-text search).
 - **Document cache.** Your repositories' docs (Markdown, text, OpenAPI), searchable by section: configured repositories and Git clones discovered under the configured roots, within depth and capacity limits. Registered chat checkouts can also be discovered when they are under those roots. Each repository's docs are one Lucene.Net index, kept in memory by an Orleans grain: built at the first search, ranked with BM25, patched by each sync, and eligible for idle deactivation after 30 minutes by default. Reading a section loads only that file. Synced from git commits, never your working tree, so a chat reads another repository's docs without its checkout (`doc_search` with `repository`; no `query` lists the repositories), while Grep stays fresher for its own. Indexing reads paths available to the hub; joining a PC does not automatically make its local files available for document indexing.
-- **DuckDB analytics.** By default, the hub snapshots the board and activity into DuckDB every hour. Administrator queries read that separate snapshot; creating it reads the live SQLite database. Twelve snapshot reports cover tokens and calls per task, blocked time, claim conflicts, noisy tools and usage coverage; a separate Test effort report reads a precomputed file. Token estimates describe MCP traffic, not model billing. Noisiest tools separates reported model-facing calls from background readers; older unmarked calls stay unknown. Configured anomaly checks can notify managers when their thresholds and minimum sample counts are met; the default growth threshold is twice the baseline.
+- **DuckDB analytics.** By default, the hub snapshots the board and activity into DuckDB every hour. Administrator queries read that separate snapshot; creating it reads the live SQLite database. Fourteen snapshot reports cover tokens and calls per task, blocked time, repeated claim refusals, board-read rule follow-up, noisy tools and usage coverage; a separate Test effort report reads a precomputed file. Token estimates describe MCP traffic, not model billing. Noisiest tools separates reported model-facing calls from background readers; older unmarked calls stay unknown. Configured anomaly checks can notify managers when their thresholds and minimum sample counts are met; the default growth threshold is twice the baseline.
 - **Live dashboard.** Sessions, requests, logs and rules in the browser, plus one-click setup.
 
 </details>
@@ -225,14 +225,14 @@ The **Database** page can schedule a full coordination reset for the next hub re
 | Page | Shows |
 | --- | --- |
 | Overview | Machines and sessions, live traffic and recent logs. |
-| Tasks | Live tasks for the selected repository and board. Changes arrive over SignalR, and the board catches up after a reconnect. |
+| Tasks | Live task state, latest owner-chat turn, unfinished actions and decision delivery. Expand a row to inspect checkout handoffs, acceptance evidence and review history. |
 | Efficiency | Live traffic, watcher cadence, task-brief/excerpt savings and the saved baseline. |
 | Retained context | Browse and search saved collections, then open exact entry versions. |
 | Sessions | Each session in detail. **Close idle sessions** closes eligible idle chats; the automatic idle limit is 24 hours by default, unread mail can hold a chat for up to 7 days, and unresolved actions normally keep it open. Closing by label skips chats active in about the last 70 minutes. **Close session** closes one, optionally forcing it past unresolved actions. |
-| Analytics | Twelve reports for one repository from the hourly snapshot, this period against the one before (1–14 days), with Top 10 / Show all and an origin filter. A **Test effort** card opens a page of test minutes, pointless runs, tests added and deleted and costly tests, each marked measured or estimate. |
+| Analytics | Fourteen reports for one repository from the hourly snapshot, including trends over 1–14 days and board-read behavior before and after a rule reaches a session. A **Test effort** card opens a page of test minutes, pointless runs, tests added and deleted and costly tests, each marked measured or estimate. |
 | Database | Allocated size, table row counts and a cancellable reset for the next restart. |
 | Logs | Recent hub events, with level and text search filters and a filter for successful routine HTTP requests. |
-| Manager | Recorded manager selection and repository dispatch controls. |
+| Manager | Recorded manager selection, repository dispatch controls and a per-board brief covering changes since this viewer's last visit on this browser. |
 | Standing | Each board's instructions, grants, proposals and orders, token use, and Approve / Dismiss / Remove controls for the exact board. |
 | Documents | Each repository's documents, with their search and read counts. |
 | Connect | Add CoCern to apps here and on other PCs. |

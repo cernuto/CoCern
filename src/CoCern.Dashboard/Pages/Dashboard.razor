@@ -117,12 +117,13 @@ else
                 @switch (View)
                 {
                     case "tasks":
-                        <TaskBoardView Sessions="@snapshot.Sessions" DefaultRepository="@(snapshot.Sessions.FirstOrDefault(session => !string.IsNullOrWhiteSpace(session.RepositoryId))?.RepositoryId)" />
+                        <TaskBoardView Principal="@Connection.PrincipalId" Sessions="@snapshot.Sessions" DefaultRepository="@(snapshot.Sessions.FirstOrDefault(session => !string.IsNullOrWhiteSpace(session.RepositoryId))?.RepositoryId)" RequestedRepository="@TaskRepository" RequestedBoard="@RequestedBoard" RequestedTask="@RequestedTask" />
                         break;
                     case "manager":
+                        <TaskBoardView BriefOnly Principal="@Connection.PrincipalId" Sessions="@snapshot.Sessions" DefaultRepository="@(snapshot.Sessions.FirstOrDefault(session => !string.IsNullOrWhiteSpace(session.RepositoryId))?.RepositoryId)" />
                         break;
                     case "analytics":
-                        <AnalyticsView Snapshot="@snapshot" />
+                        <AnalyticsView Snapshot="@snapshot" RequestedRepository="@TaskRepository" />
                         break;
                     case "test-effort":
                         <TestEffortView Snapshot="@snapshot" />
@@ -184,5 +185,8 @@ else
 
 
 @code {
+    [SupplyParameterFromQuery(Name = "repository")] public string? TaskRepository { get; set; }
+    [SupplyParameterFromQuery(Name = "board")] public string? RequestedBoard { get; set; }
+    [SupplyParameterFromQuery(Name = "task")] public string? RequestedTask { get; set; }
     private int NoticeCount => (Connection.Snapshot?.Warnings.Length ?? 0) + (Connection.Snapshot?.Waiting.Count ?? 0) + (Connection.Snapshot?.Waiting.MaybeCount ?? 0);
 }

@@ -43,6 +43,30 @@
             <AnalyticsChart Query="@Query(AnalyticsQueryNames.ContextByRole)" Title="Reply bytes by role" Description="Average reply bytes per session, grouped by role." Unit="bytes/session" SampleUnit="sessions" />
             <AnalyticsChart Query="@Query(AnalyticsQueryNames.NoisiestTools)" Title="Noisiest tools" Description="Reply bytes and calls by tool and reported origin: model-facing, background or unknown. Origin describes the adapter path; older unmarked calls stay unknown. Daily totals have day precision." Unit="bytes" SampleUnit="calls" Mode="horizontal" />
             <AnalyticsChart Query="@Query(AnalyticsQueryNames.ClaimConflictsByResource)" Title="Claim conflicts" Description="Refused claims, grouped by resource." Unit="conflicts" SampleUnit="samples" Mode="horizontal" />
+            <AnalyticsChart Query="@Query(AnalyticsQueryNames.ClaimConflictSequences)" Title="Repeated claim refusals" Description="A sequence follows one chat attempting the same target, with up to ten minutes between refusals. A successful claim or a different target starts a new sequence. Counts use retained attempts." Unit="sequences" SampleUnit="sequences" Mode="horizontal" />
+            <section class="surface" aria-labelledby="board-rule-title">
+                <h3 id="board-rule-title">Board-read rule follow-up</h3>
+                @if (Query(AnalyticsQueryNames.BoardReadRuleFollowUp) is not { Error: null } ruleReport)
+                {
+                    <p>Rule measurements are unavailable for this snapshot.</p>
+                }
+                else if (ruleReport.Rows.Length == 0)
+                {
+                    <p>No board has the approved full-board-read instruction in this snapshot.</p>
+                }
+                else
+                {
+                    <p>Each count shows how many board readers made three full reads within an hour. Before covers the @_days days preceding approval. After covers the latest @_days days and starts for each chat once the hub returns the rule in full. Only retained observations count.</p>
+                    @foreach (var row in ruleReport.Rows)
+                    {
+                        <p><strong>@row.Key</strong><br />
+                            Before approval: @ReaderCount(row.Previous, row.PreviousCount)<br />
+                            After delivery: @ReaderCount(row.Current, row.CurrentCount)
+                        </p>
+                    }
+                    @if (ruleReport.Truncated) { <p>Showing the first boards in this snapshot.</p> }
+                }
+            </section>
             <AnalyticsChart Query="@Query(AnalyticsQueryNames.QualityGuardrails)" Title="Quality guardrails" Description="Closures, reopened tasks, and failed, abandoned or retried actions. Stacked categories are separate event counts." Unit="events" Mode="stacked" />
             <AnalyticsChart Query="@Query(AnalyticsQueryNames.AttentionOutcomesByKind)" Title="Attention offer outcomes" Description="Shown, accepted, later and dismissed offer events, grouped by kind. Each kind's event denominator is shown once." Unit="events" SampleUnit="events" Mode="stacked" GroupByKind />
             <AnalyticsChart Query="@Query(AnalyticsQueryNames.ManagerAssignmentLatency)" Title="Assignment latency" Description="Average minutes from ready to first claim; a proxy for assignment latency." Unit="minutes" Mode="numeric" />
@@ -53,6 +77,9 @@
 
 @code {
     [Parameter] public DashboardSnapshot Snapshot { get; set; } = new();
+    [Parameter] public string? RequestedRepository { get; set; }
+    private static string ReaderCount(double? repeated, long readers) => readers > 0 && repeated.HasValue
+        ? $"{repeated:0} of {readers} readers" : "No eligible observations";
     private DashboardAnalyticsSnapshot? _analytics;
     private DashboardAnalyticsSnapshot? _cachedAnalytics;
     private System.Net.Http.Headers.EntityTagHeaderValue? _cachedEtag;
@@ -76,7 +103,8 @@
     };
     protected override async Task OnInitializedAsync()
     {
-        _repository = Repositories.FirstOrDefault(repository => string.Equals(repository, "cocern", StringComparison.OrdinalIgnoreCase)) ?? Repositories.FirstOrDefault() ?? "cocern";
+        _repository = RequestedRepository is { Length: > 0 and <= RelayLimits.MaxIdentifierLength } requested && !requested.Any(char.IsControl)
+            ? requested : Repositories.FirstOrDefault(repository => string.Equals(repository, "cocern", StringComparison.OrdinalIgnoreCase)) ?? Repositories.FirstOrDefault() ?? "cocern";
         await LoadAsync();
     }
     private async Task RepositoryChangedAsync(ChangeEventArgs args)

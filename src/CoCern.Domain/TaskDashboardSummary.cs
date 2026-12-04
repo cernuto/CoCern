@@ -76,21 +76,39 @@ internal static class TaskDashboardSummary
         // A dashboard answer has no session, and stores an empty one: its author is who made the update.
         static string? Actor(JsonObject? entry) => String(entry?["sessionId"]) is { Length: > 0 } session ? session : String(entry?["author"]) is { Length: > 0 } author ? author : null;
         if (review is not null) review["reviewer"] = Actor(reviewReport);
+        var unfinished = task.ActionRecords.Where(TaskActions.IsUnresolved).OrderBy(action => action.TrackedAt).ThenBy(action => action.ActionId, StringComparer.Ordinal).FirstOrDefault();
+        var deliveriesById = task.Json[BoardTask.HumanAnswerDeliveriesKey] as JsonObject;
+        var recordedAnswers = decisions.Where(decision => decision.Answer is not null).ToArray();
+        var queued = recordedAnswers.Count(decision => deliveriesById?[decision.BlockerId] is JsonObject attempt &&
+            String(attempt["messageId"]) is { Length: > 0 } && attempt["failure"] is null);
+        var failed = recordedAnswers.Count(decision => deliveriesById?[decision.BlockerId]?["failure"] is not null);
         return new JsonObject
         {
             ["taskId"] = task.TaskId, ["version"] = task.Version, ["owner"] = task.Json["owner"]?.DeepClone(),
-            ["leaseUntil"] = task.Json["leaseUntil"]?.DeepClone(), ["pendingActions"] = TaskActions.HasUnresolved(task),
+            ["leaseUntil"] = task.Json["leaseUntil"]?.DeepClone(), ["pendingActions"] = unfinished is not null,
+            ["unfinishedAction"] = unfinished is null ? null : Clip($"{unfinished.ActionId} · {unfinished.Status}" +
+                (unfinished.Restoration is "pending" or "blocked" ? $" · restoration {unfinished.Restoration}" : ""), 256),
             ["state"] = workflow?.State, ["title"] = Clip(String(task.FactsIfAny?["title"]) ?? workflow?.Packet?.Goal, 256),
             ["milestone"] = Clip(milestone, 320), ["updatedBy"] = Actor(latest) ?? String(task.Json["updatedBy"]),
             ["updatedAt"] = latest?["at"]?.DeepClone() ?? task.Json["updatedAt"]?.DeepClone(),
             ["blockerKind"] = human is null ? String(blocker?["kind"]) : BlockerKinds.HumanDecision,
+            ["providerRejected"] = workflow?.State == "blocked" && blockers?.Any(b => String(b[WorkflowBlocker.KindKey]) == "provider_rejection") == true,
             ["blocker"] = Clip(human?.Question ?? String(blocker?["summary"]), 320), ["target"] = workflow?.TargetSessionId,
             ["humanDecisionsAnswered"] = allAnswered, ["humanAnswerRecipient"] = humanAnswerRecipient,
+            ["answersRecorded"] = recordedAnswers.Length, ["answersQueued"] = queued, ["answersFailed"] = failed,
+            ["reviewedAt"] = reviewReport?["at"]?.DeepClone(), ["lastResumedAt"] = task.Json[BoardTask.LastResumedAtKey]?.DeepClone(),
+            ["completedAt"] = task.Json[BoardTask.CompletedAtKey]?.DeepClone(),
             ["parentTaskId"] = ParentOf(board, task), ["review"] = review
         };
     }
 
-    internal static IEnumerable<JsonNode> Evidence(BoardTask task) =>
-        (task.ReportsIfAny?.OfType<JsonObject>() ?? []).Concat(task.MessagesIfAny?.OfType<JsonObject>() ?? [])
-            .OrderByDescending(entry => DateTimeOffset.TryParse(String(entry["at"]), out var at) ? at : DateTimeOffset.MinValue);
+    internal static IEnumerable<JsonNode> Evidence(BoardTask task)
+    {
+        foreach (var item in TaskHandoff.Evidence(task)) yield return item;
+        foreach (var criterion in task.Workflow?.CriterionList?.OfType<JsonObject>() ?? [])
+            yield return new JsonObject { ["criterion"] = criterion.DeepClone() };
+        var history = (task.ReportsIfAny?.OfType<JsonObject>() ?? []).Concat(task.MessagesIfAny?.OfType<JsonObject>() ?? []);
+        foreach (var entry in history.OrderByDescending(entry => DateTimeOffset.TryParse(String(entry["at"]), out var at) ? at : DateTimeOffset.MinValue))
+            yield return entry;
+    }
 }

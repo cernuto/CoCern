@@ -135,6 +135,7 @@ public sealed class BoardTask(JsonObject json)
     public const string LastReviewChatKey = "lastReviewChat";
     /// <summary>When the hub saw this task take a <c>human_decision</c> blocker; <see cref="UpdatedAtKey"/> resets on any evidence update, so it cannot say.</summary>
     public const string HumanSinceKey = "humanSince";
+    public const string LastResumedAtKey = "lastResumedAt";
     public const string HumanAnswersKey = "humanAnswers";
     public const string HumanAnswerDeliveriesKey = "humanAnswerDeliveries";
     /// <summary>The same for a <c>coordinator_hold</c>, so a hold's age never shortens a later human blocker's time on the list.</summary>
@@ -153,8 +154,8 @@ public sealed class BoardTask(JsonObject json)
         (ResourceIdsKey, null), (WorkflowKey, WorkflowRecord.Shape), (HumanAnswersKey, StateShape.Any), (ActionsKey, StateShape.Map(TaskAction.Shape)), (AttemptHistoryKey, TaskAction.Shape),
         (HumanAnswerDeliveriesKey, StateShape.Map(StateShape.Object(("messageId", null), ("recipient", null), ("author", null), ("retargeted", null), ("failure", null)))),
         (ReportsKey, TaskReport.Shape), (MessagesKey, TaskMessage.Shape), (FactsKey, StateShape.Any), (CompletedAtKey, null), (UpdatedAtKey, null), (UpdatedByKey, null),
-        (HumanSinceKey, null), (HoldSinceKey, null), (ArchivedAtKey, null), ("goalAuthorityRef", null), ("parentTaskId", null),
-        (LastReviewerSessionKey, null), (LastReviewChatKey, null));
+        (HumanSinceKey, null), (HoldSinceKey, null), (LastResumedAtKey, null), (ArchivedAtKey, null), ("goalAuthorityRef", null), ("parentTaskId", null),
+        (LastReviewerSessionKey, null), (LastReviewChatKey, null), ("handoff", StateShape.Any));
 
     /// <summary>A new task: version 0, with no actions, conversation, reports or facts yet.</summary>
     public static BoardTask Create(string taskId) => new(new JsonObject
@@ -632,13 +633,14 @@ public sealed class WorkflowRecord(JsonObject json)
     public const string DependsOnKey = "dependsOn";
     public const string TargetSessionIdKey = "targetSessionId";
     public const string ReviewAuthorClientKey = "reviewAuthorClient";
+    public const string ReviewCommitKey = "reviewCommit";
     public string ReviewAuthorClient => Text(json, ReviewAuthorClientKey);
     public const string PriorityKey = "priority";
     public const string RecheckEvidenceRefKey = "recheckEvidenceRef";
 
     public static StateShape Shape { get; } = StateShape.Object(
         (StateKey, null), (PacketKey, WorkflowPacket.Shape), (CriteriaKey, WorkflowCriterion.Shape), (BlockersKey, WorkflowBlocker.Shape), (DependsOnKey, null),
-        (TargetSessionIdKey, null), (ReviewAuthorClientKey, null), (PriorityKey, null), (RecheckEvidenceRefKey, null));
+        (TargetSessionIdKey, null), (ReviewAuthorClientKey, null), (ReviewCommitKey, null), (PriorityKey, null), (RecheckEvidenceRefKey, null));
 
     public JsonObject Json => json;
 
@@ -708,8 +710,9 @@ public sealed class WorkflowCriterion(JsonObject json)
     public const string DescriptionKey = "description";
     public const string ResultKey = "result";
     public const string EvidenceRefKey = "evidenceRef";
+    public const string EvidenceKindKey = "evidenceKind";
 
-    public static StateShape Shape { get; } = StateShape.Object((IdKey, null), (DescriptionKey, null), (ResultKey, null), (EvidenceRefKey, null));
+    public static StateShape Shape { get; } = StateShape.Object((IdKey, null), (DescriptionKey, null), (ResultKey, null), (EvidenceRefKey, null), (EvidenceKindKey, null));
 
     public string Id => Text(json, IdKey);
     public string Result => Text(json, ResultKey);

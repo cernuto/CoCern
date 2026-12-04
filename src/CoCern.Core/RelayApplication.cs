@@ -80,7 +80,8 @@ public sealed class RelayApplication : IRelayApplication
         finally
         {
             telemetry?.RecordCall(tool, arguments, trace, reply, Stopwatch.GetElapsedTime(started), cancellationToken.IsCancellationRequested);
-            if (feedback is not null && reply is not null) ObserveFeedback(caller, tool, trace, reply);
+            if (reply is not null && (feedback is not null || telemetry is not null && trace.Args is { } args && CallTelemetry.IsBoardListRead(tool, args)))
+                ObserveFeedback(caller, tool, trace, reply);
         }
     }
 
@@ -140,8 +141,13 @@ public sealed class RelayApplication : IRelayApplication
         {
             if (trace.Args is not { } args) return;
             var trusted = caller with { IsInternal = true };
-            FeedbackActions Observe(string sessionId) => feedback!.Observe(new FeedbackCall(feedback.Options.Time.GetUtcNow(), Text(args, "repositoryId"), sessionId, tool, args, reply.DataJson, reply.Ok,
-                trace.ModelVisible, trace.KnownEtag, reply.Ok ? CallTelemetry.Target(tool, args) : null, reply.Ok ? CallTelemetry.ContentHash(tool, args) : null, CallTelemetry.Bounded(Text(args, "requestId"))));
+            FeedbackActions Observe(string sessionId)
+            {
+                if (reply.Ok && trace.BackgroundCall != true && CallTelemetry.IsBoardListRead(tool, args))
+                    telemetry?.RecordBoardRead(args, sessionId, trace, reply);
+                return feedback?.Observe(new FeedbackCall(feedback.Options.Time.GetUtcNow(), Text(args, "repositoryId"), sessionId, tool, args, reply.DataJson, reply.Ok,
+                    trace.ModelVisible, trace.KnownEtag, reply.Ok ? CallTelemetry.Target(tool, args) : null, reply.Ok ? CallTelemetry.ContentHash(tool, args) : null, CallTelemetry.Bounded(Text(args, "requestId")))) ?? default;
+            }
             if (trace.SessionId is { Length: > 0 } verified)
             {
                 Advisory.Run(() => Deliver(trusted, Observe(verified)));

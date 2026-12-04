@@ -22,6 +22,42 @@ public sealed class CoordinationTests
     private static JsonObject Data(RelayReply reply) => JsonNode.Parse(reply.DataJson)!.AsObject();
 
     [Fact]
+    public void Handoff_receipts_are_bound_to_the_published_revision_and_recipient()
+    {
+        var task = CoCern.Domain.State.BoardTask.Create("t");
+        task.Owner = "source";
+        task.LeaseUntil = Now.AddHours(1);
+        JsonObject Checkout(string machine, char hash) => new()
+        {
+            ["machine"] = machine, ["location"] = "work", ["commit"] = new string(hash, 40), ["observedAt"] = Now.ToString("O")
+        };
+        AggregateContext Request(string session, JsonObject update) => new(new(), Caller, RelayTools.TaskUpdate,
+            new JsonObject { ["sessionId"] = session, ["repositoryId"] = "repo", ["handoff"] = update }, Now);
+        JsonObject Offer() => new() { ["nextStep"] = "Recover the unpushed commit", ["checkout"] = Checkout("pc1", 'a') };
+        JsonObject Receipt(long revision) => new() { ["confirmRevision"] = revision, ["checkout"] = Checkout("pc2", 'b') };
+
+        var offer = Offer();
+        offer["recipientSessionId"] = "recipient";
+        var initial = TaskHandoff.Update(Request("source", offer), task);
+        Assert.True(initial.Ok);
+        Assert.Equal(RelayErrorCodes.SessionDenied, TaskHandoff.Update(Request("other", Receipt(initial.Version)), task).Code);
+        var checkpoint = TaskHandoff.Update(Request("source", Offer()), task);
+        Assert.True(checkpoint.Ok);
+        Assert.Equal(RelayErrorCodes.VersionConflict, TaskHandoff.Update(Request("recipient", Receipt(initial.Version)), task).Code);
+        task.ReleaseClaim(Now);
+        Assert.Equal(RelayErrorCodes.SessionDenied, TaskHandoff.Update(Request("recipient", Receipt(checkpoint.Version)), task).Code);
+        task.Owner = "replacement";
+        task.LeaseUntil = Now.AddMinutes(10);
+        var recovered = TaskHandoff.Update(Request("replacement", Receipt(checkpoint.Version)), task);
+        Assert.True(recovered.Ok);
+        var current = Data(TaskHandoff.Read(task));
+        Assert.Equal("replacement", current["owner"]!.GetValue<string>());
+        Assert.Equal(checkpoint.Version, current["handoff"]!["receipt"]!["revision"]!.GetValue<long>());
+        Assert.False(current["handoff"]!["receipt"]!["commitMatches"]!.GetValue<bool>());
+        Assert.Equal("pc1", current["handoff"]!["checkout"]!["machine"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void Fresh_chats_have_distinct_secrets_but_open_retries_are_stable()
     {
         var state = new StateEnvelope<CoordinationDocument>();

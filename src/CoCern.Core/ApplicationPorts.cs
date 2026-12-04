@@ -73,6 +73,7 @@ public sealed record ActivityEvent
     /// it is retried). <see cref="Tool"/> is the effect's operation and <see cref="Code"/> the refusal; it should read zero.
     /// </summary>
     public const string EffectRefused = "effect_refused";
+    public const string BoardReadRule = "board_read_rule";
 
     public DateTimeOffset Timestamp { get; init; }
     public string Kind { get; init; } = Call;

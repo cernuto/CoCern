@@ -11,6 +11,9 @@ namespace CoCern.Domain;
 /// <summary>A task blocked on a person, or by a hold that may be one's, as storage read it. <see cref="Human"/> wins when it has both.</summary>
 public sealed record WaitingBlocker
 {
+    public int? DependentCount { get; init; }
+    public int LastPrerequisiteCount { get; init; }
+    public DashboardDependent[] Dependents { get; init; } = [];
     public long TaskVersion { get; init; }
     public DashboardHumanDecision[] Decisions { get; init; } = [];
     /// <summary>Every <c>human_decision</c> blocker offers choices and has a recorded answer, so the task now waits on its chat.</summary>
@@ -95,7 +98,9 @@ public static class WaitingList
                     Kind = blocker.Human ? DashboardWaitingKinds.HumanBlocker : DashboardWaitingKinds.CoordinatorHold, RepositoryId = blocker.RepositoryId, BoardId = blocker.BoardId,
                     TaskId = DashboardText.Safe(blocker.TaskId), SessionId = DashboardText.Safe(blocker.OwnerSessionId), Label = Label(blocker.OwnerSessionId), Text = Cut(blocker.Summary),
                     Since = blocker.Since, ExpiresAt = blocker.Since?.AddDays(RelayLimits.WaitingBlockerDays),
-                    TaskVersion = blocker.TaskVersion, Decisions = blocker.TaskId == DashboardText.Safe(blocker.TaskId) ? blocker.Decisions : []
+                    TaskVersion = blocker.TaskVersion, Decisions = blocker.TaskId == DashboardText.Safe(blocker.TaskId) ? blocker.Decisions : [],
+                    DependentCount = blocker.DependentCount, LastPrerequisiteCount = blocker.LastPrerequisiteCount,
+                    Dependents = blocker.Dependents.Select(item => item with { TaskId = DashboardText.Safe(item.TaskId) }).ToArray()
                 }
             }).ToArray();
         var reports = sources.Reports.Where(report => InScope(report.RepositoryId) && report.ExpiresAt > now)

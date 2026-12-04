@@ -11,6 +11,8 @@ public static class AnalyticsQueryNames
     public const string ContextByRole = "context_by_role";
     public const string BlockedTime = "blocked_time";
     public const string ClaimConflictsByResource = "claim_conflicts_by_resource";
+    public const string ClaimConflictSequences = "claim_conflict_sequences";
+    public const string BoardReadRuleFollowUp = "board_read_rule_follow_up";
     public const string NoisiestTools = "noisiest_tools";
     public const string ManagerAssignmentLatency = "manager_assignment_latency";
     public const string QualityGuardrails = "quality_guardrails";
@@ -30,7 +32,8 @@ public static class AnalyticsQueryNames
     public static readonly IReadOnlyList<string> All =
     [
         TokensPerTask, CallsPerTask, MessagesPerTask, ContextByRole, BlockedTime, ClaimConflictsByResource, NoisiestTools,
-        ManagerAssignmentLatency, QualityGuardrails, AttentionOutcomesByKind, RelayTokens, UsageCoverage, TestEffort
+        ManagerAssignmentLatency, QualityGuardrails, AttentionOutcomesByKind, RelayTokens, UsageCoverage, TestEffort,
+        ClaimConflictSequences, BoardReadRuleFollowUp
     ];
 
     /// <summary>The alert queries. The anomaly monitor runs them; <c>analytics_query</c> does not list them.</summary>

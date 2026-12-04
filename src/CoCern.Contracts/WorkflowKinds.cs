@@ -20,6 +20,12 @@ public static class CriterionResults
     public static readonly IReadOnlyList<string> All = [NotRun, Passed, Failed];
 }
 
+/// <summary>How a worker obtained the evidence attached to an acceptance criterion.</summary>
+public static class CriterionEvidenceKinds
+{
+    public static readonly IReadOnlyList<string> All = ["source_inspection", "physical_measurement", "simulation", "inference", "assumption"];
+}
+
 /// <summary>What blocks a task.</summary>
 public static class BlockerKinds
 {

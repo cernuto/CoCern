@@ -45,7 +45,14 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
                 item.TryGetProperty("review", out var review) && review.ValueKind == JsonValueKind.Object
                     ? new(Scalar(review, "commit")!, review.TryGetProperty("pullRequest", out var pr) && pr.ValueKind == JsonValueKind.Number ? pr.GetInt32() : null,
                         Scalar(review, "branch")!, Scalar(review, "reviewer")!, Scalar(review, "conclusion")!) : null,
-                item.TryGetProperty("humanDecisionsAnswered", out var answered) && answered.GetBoolean());
+                item.TryGetProperty("humanDecisionsAnswered", out var answered) && answered.GetBoolean(),
+                item.TryGetProperty("answersRecorded", out var recorded) ? recorded.GetInt32() : 0,
+                item.TryGetProperty("answersQueued", out var queued) ? queued.GetInt32() : 0,
+                item.TryGetProperty("answersFailed", out var failed) ? failed.GetInt32() : 0,
+                DateTimeOffset.TryParse(Scalar(item, "reviewedAt"), out var reviewedAt) ? reviewedAt : null,
+                DateTimeOffset.TryParse(Scalar(item, "lastResumedAt"), out var resumedAt) ? resumedAt : null,
+                Scalar(item, "unfinishedAction"), DateTimeOffset.TryParse(Scalar(item, "completedAt"), out var completedAt) ? completedAt : null,
+                item.TryGetProperty("providerRejected", out var rejected) && rejected.GetBoolean());
         }).ToArray();
         boards.AuthorizedScope(Context);
         return new(page.GetProperty("snapshotRevision").GetInt64(),
@@ -65,6 +72,25 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
         var page = json.RootElement;
         var reports = page.GetProperty("items").EnumerateArray().Select(entry =>
         {
+            if (Scalar(entry, "handoffLabel") is { } handoffLabel)
+            {
+                var detail = Scalar(entry, "detail");
+                if (entry.TryGetProperty("leaseUntil", out var lease) && lease.TryGetDateTimeOffset(out var until))
+                {
+                    var status = until <= DateTimeOffset.UtcNow ? "Lease expired" : "Lease expires";
+                    detail = $"{detail}. {status} {until:O}.";
+                    if (Scalar(entry, "resources") is { Length: > 0 } resources) detail += $" Resources recorded on that claim: {resources}.";
+                }
+                return $"{handoffLabel}\n{detail}";
+            }
+            if (entry.TryGetProperty("criterion", out var criterion))
+            {
+                var result = Scalar(criterion, "result")?.Replace('_', ' ');
+                var label = $"Criterion {Scalar(criterion, "id")} · {result}\n{Scalar(criterion, "description")}";
+                if (Scalar(criterion, "evidenceRef") is not { } evidence) return label;
+                var kind = Scalar(criterion, "evidenceKind")?.Replace('_', ' ') ?? "kind unreported";
+                return $"{label}\nEvidence ({kind}): {evidence}";
+            }
             var by = Scalar(entry, "author");
             if (Scalar(entry, "text") is { } message) return $"{by} · {Scalar(entry, "at")}\n{message}";
             var title = $"{Scalar(entry, "actionId")} · {Scalar(entry, "outcome")} · {by} · {Scalar(entry, "at")}";

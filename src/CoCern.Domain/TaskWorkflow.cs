@@ -102,6 +102,11 @@ internal static class TaskWorkflow
         if (workflow[WorkflowRecord.ReviewAuthorClientKey] is { } client &&
             (client is not JsonValue value || !value.TryGetValue<string>(out var author) || author is not ("codex" or "claude"))) return InvalidWorkflow;
         if (prior?.ReviewAuthorClient is { Length: > 0 } original && Text(workflow, WorkflowRecord.ReviewAuthorClientKey) != original) return InvalidWorkflow;
+        if (workflow[WorkflowRecord.ReviewCommitKey] is not null)
+        {
+            var commit = Text(workflow, WorkflowRecord.ReviewCommitKey);
+            if (commit.Length is not (40 or 64) || !commit.All(char.IsAsciiHexDigit)) return InvalidWorkflow;
+        }
         if (!Identifiers(workflow, WorkflowRecord.DependsOnKey, RelayLimits.MaxDependencies) || !Identifiers(packet, WorkflowPacket.ResourcesKey, RelayLimits.MaxClaimResources)) return InvalidWorkflow;
         if (criteria.Count is < 1 or > MaxCriteria || blockers.Count > MaxBlockers
             || workflow[WorkflowRecord.TargetSessionIdKey] is not null && !Value(workflow, WorkflowRecord.TargetSessionIdKey, 256)) return InvalidWorkflow;
@@ -115,6 +120,9 @@ internal static class TaskWorkflow
                 || !ids.Add(Text(criterion, WorkflowCriterion.IdKey)) || !CriterionResults.All.Contains(Text(criterion, WorkflowCriterion.ResultKey))) return InvalidWorkflow;
             if (criterion[WorkflowCriterion.EvidenceRefKey] is not null && !Value(criterion, WorkflowCriterion.EvidenceRefKey, MaxTextLength)
                 || Text(criterion, WorkflowCriterion.ResultKey) == "passed" && !Value(criterion, WorkflowCriterion.EvidenceRefKey, MaxTextLength)) return InvalidWorkflow;
+            if (criterion[WorkflowCriterion.EvidenceKindKey] is not null
+                && (!Value(criterion, WorkflowCriterion.EvidenceRefKey, MaxTextLength)
+                    || !CriterionEvidenceKinds.All.Contains(Text(criterion, WorkflowCriterion.EvidenceKindKey)))) return InvalidWorkflow;
         }
         ids.Clear();
         foreach (var item in blockers)

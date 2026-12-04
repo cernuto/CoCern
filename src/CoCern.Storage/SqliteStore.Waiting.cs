@@ -36,17 +36,36 @@ public sealed partial class SqliteStore
             WHERE state_name='{AggregateKinds.Board}' AND grain_type='cocern.board' AND json_valid(payload)
                 AND substr(grain_key, 1, length($prefix)) = $prefix
                 AND (instr(payload, '{BlockerKinds.HumanDecision}') > 0 OR instr(payload, '{BlockerKinds.CoordinatorHold}') > 0)
+        ), completed(grain_key, task_id) AS (
+            SELECT grain_key, task.key FROM boards, json_each(boards.document, '$.{BoardState.TasksKey}') task
+            WHERE json_extract(task.value, '$.{BoardTask.WorkflowKey}.{WorkflowRecord.StateKey}') = '{WorkflowStates.Completed}'
+            UNION SELECT grain_key, entry.key FROM boards, json_each(boards.document, '$.{BoardState.ArchivedTasksKey}') entry
+        ), open_edges AS (
+            SELECT boards.grain_key, task.key AS dependent, dep.value AS prerequisite,
+                   count(*) OVER (PARTITION BY boards.grain_key, task.key) AS remaining
+            FROM boards, json_each(boards.document, '$.{BoardState.TasksKey}') task,
+                 json_each(task.value, '$.{BoardTask.WorkflowKey}.{WorkflowRecord.DependsOnKey}') dep
+            LEFT JOIN completed ON completed.grain_key = boards.grain_key AND completed.task_id = dep.value
+            WHERE dep.type = 'text' AND completed.task_id IS NULL
+                AND coalesce(json_extract(task.value, '$.{BoardTask.WorkflowKey}.{WorkflowRecord.StateKey}'), '') <> '{WorkflowStates.Completed}'
+        ), ranked_edges AS (
+            SELECT *, row_number() OVER (PARTITION BY grain_key, prerequisite ORDER BY remaining, dependent) AS position FROM open_edges
+        ), impacts AS (
+            SELECT grain_key, prerequisite, count(*) AS total, sum(remaining = 1) AS last_count,
+                   json_group_array(json_object('TaskId', dependent, 'Remaining', remaining)) FILTER (WHERE position <= 8) AS details
+            FROM ranked_edges GROUP BY grain_key, prerequisite
         ), tasks AS (
             SELECT grain_key, task.key AS task_id, task.value AS task,
                 CASE WHEN json_type(task.value, '$.{BoardTask.WorkflowKey}.{WorkflowRecord.BlockersKey}') = 'array' THEN json_extract(task.value, '$.{BoardTask.WorkflowKey}.{WorkflowRecord.BlockersKey}') END AS blockers
             FROM boards, json_each(boards.document, '$.{BoardState.TasksKey}') AS task
             WHERE task.type = 'object' AND json_extract(task.value, '$.{BoardTask.WorkflowKey}.{WorkflowRecord.StateKey}') = '{WorkflowStates.Blocked}'
         )
-        SELECT grain_key, task_id, json_extract(task, '$.{BoardTask.OwnerKey}'), json_extract(task, '$.{BoardTask.HumanSinceKey}'), json_extract(task, '$.{BoardTask.HoldSinceKey}'), json_extract(task, '$.{BoardTask.UpdatedAtKey}'), blockers,
-            coalesce(json_extract(task, '$.{BoardTask.VersionKey}'), 0), json_extract(task, '$.{BoardTask.HumanAnswersKey}'), json_extract(task, '$.{BoardTask.HumanAnswerDeliveriesKey}'), json_extract(task, '$.{BoardTask.WorkflowKey}.{WorkflowRecord.TargetSessionIdKey}')
-        FROM tasks
+        SELECT tasks.grain_key, task_id, json_extract(task, '$.{BoardTask.OwnerKey}'), json_extract(task, '$.{BoardTask.HumanSinceKey}'), json_extract(task, '$.{BoardTask.HoldSinceKey}'), json_extract(task, '$.{BoardTask.UpdatedAtKey}'), blockers,
+            coalesce(json_extract(task, '$.{BoardTask.VersionKey}'), 0), json_extract(task, '$.{BoardTask.HumanAnswersKey}'), json_extract(task, '$.{BoardTask.HumanAnswerDeliveriesKey}'), json_extract(task, '$.{BoardTask.WorkflowKey}.{WorkflowRecord.TargetSessionIdKey}'),
+            coalesce(impacts.total, 0), coalesce(impacts.last_count, 0), impacts.details
+        FROM tasks LEFT JOIN impacts ON impacts.grain_key = tasks.grain_key AND impacts.prerequisite = task_id
         WHERE EXISTS (SELECT 1 FROM json_each(blockers) AS blocker WHERE {BlockerKind} IN ('{BlockerKinds.HumanDecision}', '{BlockerKinds.CoordinatorHold}'))
-        ORDER BY NOT EXISTS (SELECT 1 FROM json_each(blockers) AS blocker WHERE {BlockerKind} = '{BlockerKinds.HumanDecision}'), coalesce(json_extract(task, '$.{BoardTask.HumanSinceKey}'), json_extract(task, '$.{BoardTask.HoldSinceKey}'), json_extract(task, '$.{BoardTask.UpdatedAtKey}')), grain_key, task_id
+        ORDER BY NOT EXISTS (SELECT 1 FROM json_each(blockers) AS blocker WHERE {BlockerKind} = '{BlockerKinds.HumanDecision}'), coalesce(json_extract(task, '$.{BoardTask.HumanSinceKey}'), json_extract(task, '$.{BoardTask.HoldSinceKey}'), json_extract(task, '$.{BoardTask.UpdatedAtKey}')), tasks.grain_key, task_id
         LIMIT $limit;
         """;
 
@@ -226,7 +245,7 @@ public sealed partial class SqliteStore
         return labels;
     }
 
-    private sealed record BlockerRow(string BoardKey, string TaskId, string? Owner, string? HumanSince, string? HoldSince, string? UpdatedAt, string Blockers, long Version, string? Answers, string? Deliveries, string? Target);
+    private sealed record BlockerRow(string BoardKey, string TaskId, string? Owner, string? HumanSince, string? HoldSince, string? UpdatedAt, string Blockers, long Version, string? Answers, string? Deliveries, string? Target, int DependentCount, int LastPrerequisiteCount, string? Dependents);
 
     /// <summary>Copies the blocked tasks of the boards under <paramref name="prefix"/>, empty for every repository, up to one past the read's limit.</summary>
     private void CopyWaitingBlockers(string prefix, List<BlockerRow> rows)
@@ -236,7 +255,7 @@ public sealed partial class SqliteStore
         command.Parameters.AddWithValue("$limit", MaximumWaitingBlockers + 1);
         using var reader = command.ExecuteReader();
         string? Optional(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
-        while (reader.Read()) rows.Add(new(reader.GetString(0), reader.GetString(1), Optional(2), Optional(3), Optional(4), Optional(5), reader.GetString(6), reader.GetInt64(7), Optional(8), Optional(9), Optional(10)));
+        while (reader.Read()) rows.Add(new(reader.GetString(0), reader.GetString(1), Optional(2), Optional(3), Optional(4), Optional(5), reader.GetString(6), reader.GetInt64(7), Optional(8), Optional(9), Optional(10), reader.GetInt32(11), reader.GetInt32(12), Optional(13)));
     }
 
     /// <summary>The rows that count; a row whose blockers cannot be read is left out, and <paramref name="skipped"/> says so.</summary>
@@ -248,7 +267,9 @@ public sealed partial class SqliteStore
         {
             try
             {
-                if (WaitingList.Blocker(row.BoardKey, row.TaskId, row.Owner, row.HumanSince, row.HoldSince, row.UpdatedAt, row.Blockers, row.Version, row.Answers, row.Deliveries, row.Target) is { } blocker) blockers.Add(blocker);
+                if (WaitingList.Blocker(row.BoardKey, row.TaskId, row.Owner, row.HumanSince, row.HoldSince, row.UpdatedAt, row.Blockers, row.Version, row.Answers, row.Deliveries, row.Target) is { } blocker)
+                    blockers.Add(blocker with { DependentCount = row.DependentCount, LastPrerequisiteCount = row.LastPrerequisiteCount,
+                        Dependents = row.Dependents is null ? [] : JsonSerializer.Deserialize<DashboardDependent[]>(row.Dependents) ?? [] });
             }
             catch (JsonException) { skipped = true; }
         }

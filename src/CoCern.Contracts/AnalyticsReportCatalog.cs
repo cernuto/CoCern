@@ -13,6 +13,8 @@ public static class AnalyticsReportCatalog
         new(AnalyticsQueryNames.ContextByRole, "Reply bytes by role", "Average relay reply bytes per session by role, including background and unknown calls; this does not measure model context.", "bytes/session"),
         new(AnalyticsQueryNames.BlockedTime, "Blocked time", "Average hours of ended blocked spells; open spells are counted separately. Retained history may omit older transitions.", "hours"),
         new(AnalyticsQueryNames.ClaimConflictsByResource, "Claim conflicts", "Refused claims by recorded resource, or by task when the original resource is unknown.", "conflicts"),
+        new(AnalyticsQueryNames.ClaimConflictSequences, "Repeated claim refusals", "Sequences of consecutive refused claims on one target by the same session, grouped by number of attempts.", "sequences"),
+        new(AnalyticsQueryNames.BoardReadRuleFollowUp, "Board-read rule follow-up", "Sessions with three full board reads in an hour, before rule approval and after the hub returned the approved rule to the session. Sample counts are eligible board readers.", "sessions"),
         new(AnalyticsQueryNames.NoisiestTools, "Noisiest tools", "Reply bytes and calls by tool and reported origin. Unknown origin is not proof of model use. Daily totals have day precision.", "bytes"),
         new(AnalyticsQueryNames.ManagerAssignmentLatency, "Ready-to-claim latency", "Average minutes from ready to first claim; an assignment proxy, limited by retained transition history.", "minutes"),
         new(AnalyticsQueryNames.QualityGuardrails, "Quality guardrails", "Closure, reopening and action outcome event counts; retained history may be incomplete.", "events"),

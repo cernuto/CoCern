@@ -16,10 +16,10 @@
     }
     else if (comparisonFinished) { <p>Branch comparison unavailable.</p> }
 }
-<h3>Reports and task messages</h3>
+<h3>Acceptance evidence and task history</h3>
 @foreach (var report in reports) { <pre style="white-space:pre-wrap;overflow-wrap:anywhere">@report</pre> }
 @if (status is not null) { <p role="status">@status</p> }
-@if (!loading && nextCursor is { } next) { <button type="button" @onclick="() => LoadReportsAsync(next)">More reports</button> }
+@if (!loading && nextCursor is { } next) { <button type="button" @onclick="() => LoadReportsAsync(next)">Show more</button> }
 
 @code {
     [Parameter, EditorRequired] public DashboardBoardRow Row { get; set; } = null!;

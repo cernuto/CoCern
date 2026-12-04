@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using CoCern.Contracts.Dashboard;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.JSInterop;
 
 namespace CoCern.Dashboard.Components;
 
@@ -12,16 +13,54 @@ public partial class DashboardTaskList : ComponentBase, IAsyncDisposable
     [Parameter, EditorRequired] public string Repository { get; set; } = "";
     [Parameter, EditorRequired] public string Board { get; set; } = "";
     [Parameter] public DashboardSession[] Sessions { get; set; } = [];
+    [Parameter] public bool BriefOnly { get; set; }
+    [Parameter] public string? Principal { get; set; }
+    [Parameter] public string? RequestedTask { get; set; }
+    [Inject] private IJSRuntime Js { get; set; } = null!;
+    private string? lastRequestedTask;
+    private DateTimeOffset? previousVisit;
+    private bool visitRead;
     private readonly Dictionary<string, string> sessionLabels = new(StringComparer.Ordinal);
 
     protected override void OnParametersSet()
     {
+        if (RequestedTask != lastRequestedTask)
+        {
+            expandedTask = RequestedTask;
+            lastRequestedTask = RequestedTask;
+        }
         sessionLabels.Clear();
         foreach (var session in Sessions.Where(session => session.RepositoryId == Repository && !string.IsNullOrWhiteSpace(session.Label)))
             sessionLabels[session.SessionId] = session.Label;
     }
 
     private string SessionLabel(string? id) => string.IsNullOrEmpty(id) ? "Unknown" : sessionLabels.GetValueOrDefault(id, id);
+    private DashboardSession[] HandoffCandidates(DashboardBoardRow row)
+    {
+        var ownerId = string.IsNullOrEmpty(row.Owner) ? row.NextActor : row.Owner;
+        var owner = Sessions.FirstOrDefault(session => session.RepositoryId == Repository && session.SessionId == ownerId);
+        var candidateProvider = owner?.Provider?.ToLowerInvariant() switch { "claude" => "codex", "codex" => "claude", _ => null };
+        if (candidateProvider is null) return [];
+        var now = sampledAt + sampleAge.Elapsed;
+        return Sessions.Where(session => session.RepositoryId == Repository && string.Equals(session.Provider, candidateProvider, StringComparison.OrdinalIgnoreCase)
+                && !session.IncarnationMismatch && session.Reachable && session.RouteFreshUntil > now)
+            .OrderByDescending(session => session.RouteFreshUntil).ThenBy(session => session.SessionId, StringComparer.Ordinal)
+            .Take(3).ToArray();
+    }
+    private string TaskLink(string id) => $"tasks?repository={Uri.EscapeDataString(Repository)}&board={Uri.EscapeDataString(Board)}&task={Uri.EscapeDataString(id)}";
+
+    private async Task RecordBriefVisitAsync(CancellationToken token)
+    {
+        if (!BriefOnly || string.IsNullOrEmpty(Principal)) return;
+        try
+        {
+            var previous = await Js.InvokeAsync<string?>("pkDashboard.boardVisit", token, Principal, Repository, Board, sampledAt.ToString("O"));
+            if (previous == "hidden") return;
+            if (!visitRead && DateTimeOffset.TryParse(previous, out var at) && at <= sampledAt) previousVisit = at;
+            visitRead = true;
+        }
+        catch (JSException) { /* The current decisions still work without browser storage. */ }
+    }
     private readonly CancellationTokenSource lifetime = new();
     private readonly SortedDictionary<string, DashboardBoardRow> rows = new(StringComparer.Ordinal);
     private string? expandedTask;
@@ -171,6 +210,7 @@ public partial class DashboardTaskList : ComponentBase, IAsyncDisposable
                 revision = page.Revision;
                 sampledAt = page.SampledAt ?? DateTimeOffset.UtcNow;
                 sampleAge.Restart();
+                await RecordBriefVisitAsync(token);
                 return;
             }
         }

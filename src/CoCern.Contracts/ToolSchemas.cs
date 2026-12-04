@@ -26,7 +26,7 @@ internal static class ToolSchemas
             RelayTools.SessionLabelSet => ["label"],
             RelayTools.TaskGet => ["boardId", "taskId", "section", "sinceRevision", "snapshotRevision", "cursor", "limit", "openOnly", "includeDetails", "snapshotTag"],
             RelayTools.WorkerList => ["includeStale", "cursor", "limit", "snapshotTag"],
-            RelayTools.TaskUpdate => ["taskId", "expectedVersion", "workflow", "includeNextWork", "usage", "attention", "presentStanding"],
+            RelayTools.TaskUpdate => ["taskId", "expectedVersion", "workflow", "handoff", "includeNextWork", "usage", "attention", "presentStanding"],
             RelayTools.TaskClaim => ["attention", "presentStanding"],
             RelayTools.ActionReport => ["outcome", "attention", "presentStanding"],
             RelayTools.SendMessage => ["text", "recipientSessionId", "taskId", "replyTo", "ackMessageIds", "supersede", "wake"],
@@ -70,6 +70,7 @@ internal static class ToolSchemas
         // Only the milestone call advertises a compact usage entry: adding it to action_report too would exceed the 20,000-character
         // forwarding budget (20,034). The hub still accepts usage on action_report, and InputSchema lists it there in full.
         if (properties.ContainsKey("usage")) properties["usage"] = new { type = "object", description = "Optional {inputTokens,outputTokens}." };
+        if (tool.Name == RelayTools.TaskUpdate) properties["handoff"] = new { type = "object" };
         // Search is advertised by shape, without status or limit (default 3 hits); InputSchema gives them and the length and kind limits.
         if (tool.Name == RelayTools.Search)
         {
@@ -250,7 +251,7 @@ internal static class ToolSchemas
                     .ToDictionary(field => field.Key, field => field.Value);
             case RelayTools.TaskGet:
                 properties["taskId"] = new { type = "string", maxLength = RelayLimits.MaxIdentifierLength, description = "Omit for a bounded board list or delta." };
-                properties["section"] = new { type = "string", @enum = new[] { "brief", "facts", "messages", "reports", "actions", "attemptHistory", "workflow", "standing" }, description = "brief first; follow detailFetchRequired refs before accepting. standing needs no taskId." };
+                properties["section"] = new { type = "string", @enum = new[] { "brief", "reviewBrief", "facts", "messages", "reports", "actions", "attemptHistory", "workflow", "standing", "handoff" }, description = "For independent review start with reviewBrief (target and criteria). Otherwise use brief first. standing needs no taskId." };
                 Integer("sinceRevision", "Board delta checkpoint; omit taskId. Save snapshotRevision only after all pages.");
                 Integer("snapshotRevision", "Pinned revision from the first delta page; a concurrent change returns DeltaRestartRequired.");
                 properties["cursor"] = new { type = "integer", minimum = 0, description = "Continuation from a bounded list; keep the same sinceRevision and snapshotRevision." };
@@ -261,6 +262,7 @@ internal static class ToolSchemas
             case RelayTools.TaskUpdate:
                 properties["parentTaskId"] = new { type = new[] { "string", "null" }, description = "Delegating task on this board; null clears the link." };
                 Object("patch", "Shared task facts; cannot overwrite coordination ownership/version internals.");
+                Object("handoff", "Standalone update. Owner publishes {recipientSessionId?,nextStep,checkout,contextRef?}. Recipient confirms {confirmRevision,checkout}; the next claim holder may confirm an undirected checkpoint. Checkout: machine,location,commit,observedAt, optional branch,sharedRef,aheadOfSharedRef,dirty,localOnly. contextRef is an exact repository retained-entry part URI. Read task_get section handoff.");
                 properties["notes"] = new { description = "Bounded authored task notes, at most 16 KiB with task patch." };
                 Text("message", "Task conversation message committed with this milestone."); Array("actionReports", "Reported action results committed atomically with this milestone.");
                 properties["workflow"] = WorkflowSchema();
@@ -509,7 +511,18 @@ internal static class ToolSchemas
                 criteria = new
                 {
                     type = "array", minItems = 1, maxItems = 32,
-                    items = new { type = "object", properties = new { id = Text(128, "Unique criterion ID."), description = Text(2048, "Acceptance criterion."), result = new { type = "string", @enum = CriterionResults.All.ToArray() }, evidenceRef = OptionalText(2048, "Nonempty evidence reference required for passed results.") }, required = new[] { "id", "description", "result" } }
+                    items = new
+                    {
+                        type = "object",
+                        properties = new
+                        {
+                            id = Text(128, "Unique criterion ID."), description = Text(2048, "Acceptance criterion."),
+                            result = new { type = "string", @enum = CriterionResults.All.ToArray() },
+                            evidenceRef = OptionalText(2048, "Nonempty evidence reference required for passed results."),
+                            evidenceKind = new { type = "string", @enum = CriterionEvidenceKinds.All, description = "Optional method used to obtain the referenced evidence." }
+                        },
+                        required = new[] { "id", "description", "result" }
+                    }
                 },
                 blockers = new
                 {
@@ -529,6 +542,7 @@ internal static class ToolSchemas
                 },
                 targetSessionId = OptionalText(256, "Optional intended worker session ID; never its private token."),
                 reviewAuthorClient = new { type = new[] { "string", "null" }, @enum = new string?[] { "claude", "codex", null }, description = "For an independent review, the code author's client. A different verified client and a fresh reviewer are required." },
+                reviewCommit = new { type = "string", pattern = "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", description = "Full Git revision for this review round." },
                 priority = new { type = new[] { "integer", "null" }, minimum = -1000, maximum = 1000, description = "Higher is offered first." },
                 recheckEvidenceRef = OptionalText(2048, "Nonempty reference required when explicitly changing blocked to ready."),
                 dependsOn = Identifiers(RelayLimits.MaxDependencies, "Task IDs on this board that must be completed before this task is offered.")

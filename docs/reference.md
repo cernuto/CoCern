@@ -190,6 +190,8 @@ Add `workflow` to `task_update`:
 - `includeNextWork: true` returns a `nextWork` offer. It reserves nothing; claim it with `task_claim`. Tasks are offered only when their `dependsOn` tasks are completed, highest `priority` first, then those whose resources are free.
 - `task_claim` and `action_begin` refuse a task with an unfinished dependency: `DependenciesIncomplete` (409), listing them in `dependsOn`.
 - Set `workflow.reviewAuthorClient` to `codex` or `claude` on an independent review task. The hub offers it to a verified native chat using the other client. A named target must also qualify. Complete each review round under the reviewer's active task claim. After fixes, reopen the same task for another review of the full diff. The most recent reviewer's chat is ineligible for that round, including after a native session replacement. The task retains the previous reviewer's session for the Manager.
+- Set the optional `workflow.reviewCommit` to the full Git SHA for that round. A reviewer can request `task_get` with `section: "reviewBrief"` to read the goal, target, commit and criterion descriptions before reading previous conclusions. Follow the returned cursor for remaining criteria. Existing tasks without a pinned revision return a null commit. Record the initial review against the diff, then compare it with the builder's evidence.
+- Each criterion with an `evidenceRef` can also specify `evidenceKind` as `source_inspection`, `physical_measurement`, `simulation`, `inference` or `assumption`. Expanded dashboard tasks show the reported method and reference together. Older unlabelled evidence is shown as “kind unreported.” The label describes the worker's evidence and does not verify it.
 - `packet.resources` must be claimed. A `task_claim` that leaves out a registered resource gets `ResourcesRequired` with `missing`; aliases resolve by your session's machine. `action_begin` refuses too (`Busy` or `ClaimRequired`) unless your session still holds each one. An unregistered name in `packet.resources` has no lock to take, so it is refused only with the board setting `requireResources` (`unregistered`). A claim's own names must be [registered](#resources).
 - `authorityRef: "grant:<id>"` makes `ready` check that [grant](#standing) (`GrantInvalid` if missing, expired or out of scope). `task_claim` and `action_begin` check it again.
 
@@ -208,6 +210,29 @@ A resource is something only one chat may use at a time, such as a test rig. Cla
 - Registering again under a name the machine already has adds the new aliases to that resource. An alias that already means another resource gets `AliasConflict`; a resource another repository registered gets `RepositoryDenied`.
 
 ### Stranded actions
+
+Use a standalone `task_update.handoff` while holding the task claim to leave a checkout observation and the first unfinished step. Give the intended session in `recipientSessionId` when known. For example:
+
+```json
+{
+  "taskId": "T-12",
+  "expectedVersion": 7,
+  "handoff": {
+    "recipientSessionId": "recipient-session-id",
+    "nextStep": "Check whether the reconnect fix covers the second timeout.",
+    "checkout": {
+      "machine": "PC-2", "location": "C:/work/refresh", "branch": "fix/refresh",
+      "commit": "1234567890123456789012345678901234567890", "observedAt": "2026-12-03T19:42:00Z",
+      "dirty": true, "sharedRef": "origin/main", "aheadOfSharedRef": 2,
+      "localOnly": "Uncommitted reconnect changes are still on PC-2."
+    }
+  }
+}
+```
+
+Use `task_get` with `section: "handoff"` to see the source observation, receipt, claim and unfinished action attempts together. The recipient inspects its own checkout and sends `task_update.handoff` with `confirmRevision` set to the published handoff revision, its own `checkout`, and the current task `expectedVersion` on the request. A receipt records what the recipient observed. The regular claim and action recovery rules still govern who may act.
+
+Omit the recipient to leave a checkpoint. A subsequent worker with the active task claim can confirm that checkpoint. An optional `contextRef` points to an exact retained entry part in the same repository, including its generation and version. For a provider rejection, the expanded task can suggest a chat on the other client with a current wake route. Provider quota is unknown.
 
 An action whose session closed before it reported is stranded. The board marks it `ownerClosed`, ends the task's claim, and raises a `stranded` item to the repository's managers, one per action, which closes once the action is reported or recovered. Recover it with `action_report` and `recover: true`:
 
@@ -358,6 +383,8 @@ A Claude Code chat woken by its inbox waiter starts a turn without `UserPromptSu
 
 ### Waiting on you
 
+Pending task decisions show how many open tasks directly depend on the blocked task, how many have it as their last unfinished prerequisite, and up to eight dependent tasks. Answering the question queues the response. A dependent becomes eligible when its prerequisite completes and its other scheduling requirements are satisfied.
+
 Pending decisions and informational follow-up, built from board and session storage and the activity log, so it works with no manager. Only pending Standing proposals and explicit human blockers count as waiting on you; chat reports and unread mail do not establish that your input is needed.
 
 - `standing_proposal`: a pending [Standing](#standing) proposal. It stays until it is decided; showing it to Paul decides nothing. A proposed grant whose expiry has passed leaves the list.
@@ -414,7 +441,7 @@ DuckDB needs its `sqlite` extension. The Windows x64 build is bundled in `extens
 { "repositoryId": "cocern", "name": "tokens_per_task", "params": { "days": 7 } }
 ```
 
-Twelve public named reports compare the last `days` days (`cur`, 1 to 14, default 7) with the days before (`prev`); `cur_n` and `prev_n` count the rows behind each. Periods use the completed snapshot, not realtime hub activity. Retained workflow history may be incomplete; reports surface that limitation and exclude unknown durations from duration averages.
+Fourteen public named reports use the completed snapshot. Most compare the last `days` days (`cur`, 1 to 14, default 7) with the days before (`prev`). The board-read rule report compares use before approval with use after delivery. Each report includes its sample counts. Retained workflow history may be incomplete; reports surface that limitation and exclude unknown durations from duration averages.
 
 Use `name: "batch"` with a `reports` array of public report names and common `params` to select several reports from one snapshot. By default each report returns its first summary row with counts and `more`; `includeDetails: true` returns full rows within the row and payload bounds. A strong `etag` supports `ifNoneMatch` for the exact selection, including repository, reports and parameters; do not reuse it for another selection. Partial errors are explicit and produce no ETag.
 
@@ -432,6 +459,8 @@ Use `name: "batch"` with a `reports` array of public report names and common `pa
 | `context_by_role` | Average reply bytes per session, by role. |
 | `blocked_time` | Average hours of ended blocked spells, and the count of open spells. |
 | `claim_conflicts_by_resource` | Refused claims, by resource. |
+| `claim_conflict_sequences` | Sequences of one, two or at least three consecutive refusals for the same session and target, with at most ten minutes between attempts. |
+| `board_read_rule_follow_up` | For the approved board-reread tip, sessions with at least three full first-page reads in an hour, out of eligible sessions that read the board. Compares before approval with observed reads after delivery. Includes a retained example when available. |
 | `noisiest_tools` | Reply bytes and calls, by tool and reported origin: model-facing, background or unknown. |
 | `manager_assignment_latency` | Minutes from `ready` to first claim. |
 | `quality_guardrails` | Closures, reopened tasks, and failed, abandoned and retried actions. |
@@ -694,6 +723,8 @@ Dashboard reads require a viewer cookie. A same-origin browser on a genuine loop
 
 ### Live retained context and efficiency
 
+Task rows show the owner chat's latest observed turn alongside the oldest unresolved action or restoration and counts of recorded, queued and failed decision deliveries. The Manager brief shows the most recent review, resumption and completion for each current task on the selected board, with links back to Tasks. Its first visible visit on this browser establishes the signed-in viewer's baseline. Current pending decisions appear on the first visit as well.
+
 **Retained context** lists and searches saved collections by repository or task. Entries show their exact generation, version and part. Updates keep opened text pinned; every read rechecks access.
 
 **Efficiency** shows the latest hour of traffic, watcher polling and reply savings. Measurements compare task JSON or document section text with the returned brief or excerpt. Samples start at hub startup; missing values stay unknown.
@@ -712,7 +743,7 @@ Both pages refresh while open, at most every five seconds, and pause when discon
 
 Open **Analytics** to compare one repository over 1–14 days with the preceding equal period. Both periods end relative to the displayed hourly snapshot completion timestamp, not realtime activity or the current hub connection time. The repository selector uses repository IDs known to the dashboard and defaults conservatively when none are present. Changing either selector fetches one combined report; an older response cannot overwrite the latest selection.
 
-The **Test effort** card sits above them and opens its own page; see [Test effort](#test-effort). The twelve public named reports include relay request/reply token estimates and successful canonical usage-report coverage among touched tasks, alongside reports covering average tokens, calls and messages per task; average reply bytes per session by role; noisiest tools by reply bytes; claim conflicts by resource; quality guardrail events; attention offer events (shown, accepted, later and dismissed) by kind and outcome; average ready-to-first-claim latency in minutes (an assignment proxy); and average hours of ended blocked spells, with open blocked spells counted separately. The shared `AnalyticsReportCatalog` supplies report titles and units. Charts include numeric equivalents, units and sample counts; **Top 10** / **Show all** and the origin filter make noisy-tool rows easier to inspect. Attention event denominators are per kind and are not summed across outcome categories.
+The **Test effort** card sits above them and opens its own page; see [Test effort](#test-effort). The fourteen public named reports include board-read rule follow-up, sequences of claim refusals, relay request/reply token estimates and successful canonical usage-report coverage among touched tasks, alongside reports covering average tokens, calls and messages per task; average reply bytes per session by role; noisiest tools by reply bytes; claim conflicts by resource; quality guardrail events; attention offer events (shown, accepted, later and dismissed) by kind and outcome; average ready-to-first-claim latency in minutes (an assignment proxy); and average hours of ended blocked spells, with open blocked spells counted separately. The shared `AnalyticsReportCatalog` supplies report titles and units. Charts include numeric equivalents, units and sample counts; **Top 10** / **Show all** and the origin filter make noisy-tool rows easier to inspect. Attention event denominators are per kind and are not summed across outcome categories.
 
 Noisiest tools groups each tool by its reported adapter path: model-facing, background or unknown. Current adapters mark ordinary MCP calls separately from internal inbox, watcher and hook reads; an explicit `attention: false` alone does not make a model-facing call background. Older adapters and unmarked raw callers remain unknown. Origin is telemetry, not proof that a model ran or consumed a reply. Counts and bytes survive raw-log retention through daily totals, whose boundary days have day precision rather than exact rolling timestamps.
 

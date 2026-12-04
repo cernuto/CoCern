@@ -74,6 +74,13 @@ internal sealed class CallTelemetry(IActivitySink activity, ITokenCounter? count
                 RequestText = requestText, ReplyText = replyText,
                 ReplyTokens = counter is null ? null : trace.ReplyTokens
             });
+            if (ok && args is not null && trace.SessionId is { Length: > 0 } sessionId
+                && (tool == RelayTools.SessionOpen || StandingDelivery.Carries(tool))
+                && reply!.DataJson.Contains("\"standing\"", StringComparison.Ordinal)
+                && Aggregates.Parse(reply)["standing"] is JsonObject standing && standing["lines"] is JsonArray lines
+                && lines.OfType<JsonObject>().Any(line => Text(line, "id") == "tip-board-reread"
+                    && Text(line, "text") == FeedbackRuleNames.StandingLine(FeedbackRuleNames.BoardReread)))
+                RecordBoardRuleEvent(args, sessionId, DateTimeOffset.UtcNow, "delivered:" + Number(standing, "revision").ToString(System.Globalization.CultureInfo.InvariantCulture));
             // A compacted reply is counted here, with the step it reached, so analytics shows which tools compact most often; an enforced
             // reply that no step could shrink is counted as over.
             if (trace.CompactStep > 0 || trace.OverBudget) activity.Record(new ActivityEvent
@@ -132,6 +139,27 @@ internal sealed class CallTelemetry(IActivitySink activity, ITokenCounter? count
     internal static string? Bounded(string? value, int maximum = RelayLimits.MaxIdentifierLength) => string.IsNullOrEmpty(value) || value.Length > maximum ? null : value;
 
     internal static string BoardKey(JsonObject args) => AggregateKinds.BoardKey(Text(args, "repositoryId"), Text(args, "boardId", AggregateKinds.DefaultBoard));
+
+    // Only verified sessions enter a board-read cohort. An etag hit or a delta read is an eligible observation
+    // but does not count toward repeated full reads. Continuation pages belong to the initiating read.
+    internal static bool IsBoardListRead(string tool, JsonObject args) => tool == RelayTools.TaskGet
+        && Number(args, "cursor") == 0 && Text(args, "section").Length == 0 && Text(args, "taskId").Length == 0;
+
+    internal void RecordBoardRead(JsonObject args, string sessionId, CallTrace trace, RelayReply reply)
+    {
+        var full = !args.ContainsKey("sinceRevision") && !(trace.KnownEtag is { Length: > 0 } known && known == RelayEtag.Of(reply.DataJson));
+        RecordBoardRuleEvent(args, sessionId, trace.At, full ? "full" : "delta_or_unchanged");
+    }
+
+    private void RecordBoardRuleEvent(JsonObject args, string sessionId, DateTimeOffset at, string code)
+    {
+        activity.Record(new ActivityEvent
+        {
+            Timestamp = at, Kind = ActivityEvent.BoardReadRule, RepositoryId = Text(args, "repositoryId"),
+            SessionId = sessionId, Tool = FeedbackRuleNames.BoardReread, Ok = true, Code = code,
+            Target = Text(args, "boardId", AggregateKinds.DefaultBoard)
+        });
+    }
 
     /// <summary>Records one offer outcome for later analysis of which kinds are mostly dismissed. Never fails the call.</summary>
     public void RecordOutcome(JsonObject args, string kind, string outcome, string itemId)

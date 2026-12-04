@@ -57,6 +57,10 @@
                                     <p class="standing-record-text">@line.Text</p>
                                     <div class="standing-meta"><span>Written by @line.Author</span><span title="@DashboardFormat.Timestamp(line.ApprovedAt)">Approved by @line.ApprovedBy, @DashboardFormat.Ago(line.ApprovedAt, Now)</span></div>
                                     <p class="standing-id">Instruction ID: @line.Id</p>
+                                    @if (line.Id == "tip-board-reread" && line.Text == "Read the board as changes since your last revision." && CanManage(board))
+                                    {
+                                        <a href="@RuleFollowUpLink(board)">View board-read rule follow-up</a>
+                                    }
                                     <DecisionEvidence Evidence="line.Decision" />
                                     <BbButton Type="ButtonType.Button" Variant="ButtonVariant.Destructive" Disabled='@Unavailable(board, line.Id, "line")' OnClick='() => DecideStandingAsync(board, line.Id, "remove", "line")'>Remove</BbButton>
                                 </li>
@@ -191,6 +195,7 @@
     private static bool ManagementId(string? id) => !string.IsNullOrWhiteSpace(id)
         && id.Length <= CoCern.Contracts.RelayLimits.MaxIdentifierLength && !id.Any(char.IsControl);
     private static bool CanManage(DashboardStanding board) => ManagementId(board.RepositoryId) && ManagementId(board.BoardId);
+    private static string RuleFollowUpLink(DashboardStanding board) => $"analytics?repository={Uri.EscapeDataString(board.RepositoryId)}#board-rule-title";
     private static object ManagementKey(DashboardStanding board) => CanManage(board) ? (board.RepositoryId, board.BoardId) : (object)board;
     private bool Unavailable(DashboardStanding board, string id, string kind) => DecisionBusy || UnconfirmedDecision is not null || !CanManage(board) || Decided.Contains((board.RepositoryId, board.BoardId, board.Revision, id, kind));
 

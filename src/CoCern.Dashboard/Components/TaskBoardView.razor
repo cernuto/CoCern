@@ -12,7 +12,7 @@
     </form>
     @if (selected is { } scope)
     {
-        <DashboardTaskList @key="scope" Repository="@scope.Repository" Board="@scope.Board" Sessions="@Sessions" />
+        <DashboardTaskList @key="(scope, Principal, BriefOnly)" Repository="@scope.Repository" Board="@scope.Board" Sessions="@Sessions" BriefOnly="@BriefOnly" Principal="@Principal" RequestedTask="@(scope == requestedScope ? RequestedTask : null)" />
     }
     else
     {
@@ -21,6 +21,12 @@
 </section>
 
 @code {
+    [Parameter] public bool BriefOnly { get; set; }
+    [Parameter] public string? Principal { get; set; }
+    [Parameter] public string? RequestedRepository { get; set; }
+    [Parameter] public string? RequestedBoard { get; set; }
+    [Parameter] public string? RequestedTask { get; set; }
+    private (string Repository, string Board)? requestedScope;
     [Parameter] public string? DefaultRepository { get; set; }
     [Parameter] public DashboardSession[] Sessions { get; set; } = [];
     private string repository = "";
@@ -31,6 +37,14 @@
 
     protected override void OnParametersSet()
     {
+        if (!string.IsNullOrWhiteSpace(RequestedRepository) && !string.IsNullOrWhiteSpace(RequestedBoard) && requestedScope != (RequestedRepository, RequestedBoard))
+        {
+            repository = RequestedRepository;
+            board = RequestedBoard;
+            requestedScope = (repository, board);
+            OpenBoard();
+            return;
+        }
         // The first dashboard snapshot may precede discovery of its first repository.
         if (repositoryEdited || selected.HasValue || string.IsNullOrWhiteSpace(DefaultRepository)) return;
         repository = DefaultRepository;

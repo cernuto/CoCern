@@ -16,7 +16,7 @@ namespace CoCern.Host.Dashboard;
 public sealed class DashboardAnalytics(IAnalyticsTool tool, IServiceProvider services)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    // The dashboard contains twelve reports with expanded row field names. The 8 KiB MCP
+    // The dashboard combines reports with expanded row field names. The 8 KiB MCP
     // budget still applies to each tool reply; the combined HTTP response has its own cap.
     private const int MaxDashboardReplyBytes = 256 * 1024;
     private const string UnknownHistory = "History coverage is unknown; the selected periods may be incomplete.";
@@ -85,7 +85,9 @@ public sealed class DashboardAnalytics(IAnalyticsTool tool, IServiceProvider ser
                         if (++rowCount > RelayLimits.MaxAnalyticsMaxRows) return State("too-large", "The analytics result exceeds the row limit. Choose a shorter period.");
                         if (row.GetArrayLength() != 5 || row[0].ValueKind != JsonValueKind.String) throw new JsonException();
                         var key = row[0].GetString()!;
-                        if (key.Length > RelayLimits.MaxIdentifierLength) return State("too-large", "An analytics label exceeds the reply limit.");
+                        // The rule follow-up includes the board, a sample session, and their observation times in the label.
+                        var keyLimit = name == AnalyticsQueryNames.BoardReadRuleFollowUp ? 2 * RelayLimits.MaxIdentifierLength + 160 : RelayLimits.MaxIdentifierLength;
+                        if (key.Length > keyLimit) return State("too-large", "An analytics label exceeds the reply limit.");
                         if (key.Any(char.IsControl)) throw new JsonException();
                         var currentCount = row[3].GetInt64();
                         var previousCount = row[4].GetInt64();

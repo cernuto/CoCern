@@ -22,6 +22,15 @@
         apply();
     });
     window.pkDashboard = {
+        boardVisit: (principal, repository, board, observedAt) => {
+            if (document.visibilityState !== "visible") return "hidden";
+            const visitKey = "cocern.manager.visit." + JSON.stringify([location.pathname.replace(/\/manager\/?$/, ""), principal, repository, board]);
+            try {
+                const previous = localStorage.getItem(visitKey);
+                if (!previous || Date.parse(previous) < Date.parse(observedAt)) localStorage.setItem(visitKey, observedAt);
+                return previous;
+            } catch { return null; }
+        },
         preferences: () => ({ theme: theme() }),
         // The skip link prevents routing in Blazor, then transfers focus after its click dispatch.
         focusMain: () => new Promise(resolve => requestAnimationFrame(() => {

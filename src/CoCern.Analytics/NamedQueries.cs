@@ -151,6 +151,71 @@ public static class NamedQueries
             FROM claim_conflicts WHERE {Window} GROUP BY resource_id ORDER BY cur DESC, key
             """,
         // Reply bytes and calls per tool and reported origin, including daily totals after raw retention.
+        [AnalyticsQueryNames.ClaimConflictSequences] = """
+            WITH attempts AS (
+                SELECT id, at_ticks, session_id, target,
+                       NOT ok AND code IN ('Busy', 'OwnerConflict') AND target IS NOT NULL AS refused
+                FROM tool_calls
+                WHERE repository_id = $repository AND tool IN ('task_claim', 'claim_acquire')
+                  AND session_id IS NOT NULL AND at_ticks >= $prev - 6000000000 AND at_ticks < $now),
+            steps AS (
+                SELECT *, CASE WHEN refused AND lag(refused) OVER w AND target = lag(target) OVER w
+                                       AND at_ticks - lag(at_ticks) OVER w <= 6000000000 THEN 0 ELSE 1 END AS new_run
+                FROM attempts WINDOW w AS (PARTITION BY session_id ORDER BY at_ticks, id)),
+            runs AS (
+                SELECT *, sum(new_run) OVER (PARTITION BY session_id ORDER BY at_ticks, id ROWS UNBOUNDED PRECEDING) AS sequence_id
+                FROM steps),
+            counts AS (
+                SELECT max(at_ticks) AS last_at, count(*) AS n FROM runs WHERE refused GROUP BY session_id, sequence_id
+                HAVING min(at_ticks) >= $prev),
+            bands AS (
+                SELECT last_at, CASE WHEN n = 1 THEN 'One refusal' WHEN n = 2 THEN 'Two consecutive refusals'
+                    ELSE 'Three or more consecutive refusals' END AS key FROM counts)
+            SELECT key, count(*) FILTER (WHERE last_at >= $from) AS cur, count(*) FILTER (WHERE last_at < $from) AS prev,
+                   count(*) FILTER (WHERE last_at >= $from) AS cur_n, count(*) FILTER (WHERE last_at < $from) AS prev_n
+            FROM bands GROUP BY key ORDER BY key
+            """,
+        [AnalyticsQueryNames.BoardReadRuleFollowUp] = """
+            WITH active AS (
+                SELECT board_id, cocern_ticks(rule ->> '$.approvedAt') AS approval FROM (
+                    SELECT board_id, doc -> '$.standing.lines."tip-board-reread"' AS rule FROM board_doc WHERE repository_id = $repository)
+                WHERE rule ->> '$.text' = 'Read the board as changes since your last revision.'),
+            events AS (
+                SELECT a.board_id, a.approval, e.id, e.at_ticks, e.code, e.session_id
+                FROM active a JOIN activity e ON e.target = a.board_id
+                WHERE e.kind = 'board_read_rule' AND e.repository_id = $repository AND e.session_id IS NOT NULL
+                  AND e.at_ticks >= a.approval - ($from - $prev) AND e.at_ticks < $now),
+            deliveries AS (
+                SELECT board_id, session_id, min(at_ticks) AS delivered, arg_min(split_part(code, ':', 2), at_ticks) AS revision
+                FROM events WHERE starts_with(code, 'delivered:') AND at_ticks >= approval GROUP BY ALL),
+            samples AS (
+                SELECT e.*, d.revision, at_ticks >= approval AS after_rule
+                FROM events e LEFT JOIN deliveries d USING (board_id, session_id)
+                WHERE code IN ('full', 'delta_or_unchanged') AND (at_ticks < approval OR (at_ticks >= d.delivered AND at_ticks >= $from))),
+            windows AS (
+                SELECT *, count(*) FILTER (WHERE code = 'full') OVER (PARTITION BY board_id, session_id, after_rule
+                    ORDER BY at_ticks RANGE BETWEEN 36000000000 PRECEDING AND CURRENT ROW) AS full_reads
+                FROM samples),
+            cohorts AS (
+                SELECT board_id, session_id, after_rule, revision, min(at_ticks) FILTER (WHERE full_reads >= 3) AS repeated_at
+                FROM windows GROUP BY board_id, session_id, after_rule, revision),
+            examples AS (
+                SELECT board_id, session_id, after_rule, revision, repeated_at FROM cohorts WHERE repeated_at IS NOT NULL
+                QUALIFY row_number() OVER (PARTITION BY board_id ORDER BY after_rule DESC, repeated_at DESC, session_id) = 1),
+            counts AS (
+                SELECT board_id, count(*) FILTER (WHERE after_rule AND repeated_at IS NOT NULL) AS cur,
+                    count(*) FILTER (WHERE NOT after_rule AND repeated_at IS NOT NULL) AS prev,
+                    count(*) FILTER (WHERE after_rule) AS cur_n, count(*) FILTER (WHERE NOT after_rule) AS prev_n
+                FROM cohorts GROUP BY board_id)
+            SELECT a.board_id || ' · approved ' || strftime(cocern_at(a.approval), '%Y-%m-%d %H:%M UTC')
+                     || CASE WHEN NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.board_id = a.board_id) THEN ' · Awaiting use (no retained delivery)'
+                         WHEN coalesce(c.cur_n, 0) = 0 THEN ' · Delivered; awaiting a board read' ELSE '' END
+                     || coalesce(' · Example ' || CASE WHEN x.after_rule THEN 'after revision ' || x.revision ELSE 'before approval' END || ' · ' || x.session_id
+                         || ' · ' || strftime(cocern_at(x.repeated_at), '%Y-%m-%d %H:%M UTC'), '') AS key,
+                   CASE WHEN c.cur_n > 0 THEN c.cur END AS cur, CASE WHEN c.prev_n > 0 THEN c.prev END AS prev,
+                   coalesce(c.cur_n, 0) AS cur_n, coalesce(c.prev_n, 0) AS prev_n
+            FROM active a LEFT JOIN counts c USING (board_id) LEFT JOIN examples x USING (board_id) ORDER BY a.board_id
+            """,
         [NoisiestTools] = $"""
             SELECT tool || ' [' || CASE WHEN background_call THEN 'background' WHEN NOT background_call THEN 'model-facing' ELSE 'unknown' END || ']' AS key,
                    sum(reply_bytes) FILTER (WHERE at_ticks >= $from) AS cur, sum(reply_bytes) FILTER (WHERE at_ticks < $from) AS prev,

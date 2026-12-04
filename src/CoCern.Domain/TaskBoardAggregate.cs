@@ -61,7 +61,7 @@ internal static class TaskBoardAggregate
             case RelayTools.RecordDecision: return StandingPreferences.RecordDecision(context);
             case Operations.StandingProposeHub: return StandingPreferences.ProposeFromHub(context);
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "standing": return StandingPreferences.View(context.State, context.Now);
-            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "brief": return Error(InvalidArguments, new { required = "taskId" });
+            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "brief" or "reviewBrief" or "handoff": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0: return context.Args.ContainsKey("sinceRevision") ? DeltaPage(board, context.Args) : ListTasks(board, context);
             case RelayTools.ContextGet: return GetContext(context);
             case RelayTools.ContextPut: return PutContext(context);
@@ -207,6 +207,12 @@ internal static class TaskBoardAggregate
         var version = task.Version;
         var section = Text(args, "section");
         if (section == "brief") return Brief(args, task);
+        if (section == "handoff") return TaskHandoff.Read(task);
+        if (section == "reviewBrief")
+        {
+            if (task.Workflow is not { } reviewWorkflow) return Error(NotFound);
+            return Page(ReviewBrief(reviewWorkflow), args) with { Version = version };
+        }
         if (section == BoardTask.WorkflowKey) return task.Workflow is { } workflow ? Ok(workflow.Json, version) : Error(NotFound);
         if (section == "dashboardEvidence") return Page(TaskDashboardSummary.Evidence(task), args) with { Version = version };
         if (ListSections.Contains(section)) return Page(task.Section(section).Select(x => x!), args) with { Version = version };
@@ -221,6 +227,25 @@ internal static class TaskBoardAggregate
         var recent = Recent(task);
         if (ByteSize(recent) > RelayLimits.MaxPayloadBytes) return Ok(Summary(task), version);
         return Ok(recent, version);
+    }
+
+    /// <summary>
+    /// Starting material for a fresh source review. Results and previous conclusions stay in their existing sections.
+    /// </summary>
+    private static IEnumerable<JsonNode> ReviewBrief(WorkflowRecord workflow)
+    {
+        yield return new JsonObject
+        {
+            ["packet"] = workflow.Packet?.Json.DeepClone(),
+            ["state"] = workflow.State,
+            ["reviewCommit"] = workflow.Json[WorkflowRecord.ReviewCommitKey]?.DeepClone()
+        };
+        foreach (var criterion in workflow.CriterionList?.OfType<JsonObject>() ?? [])
+            yield return new JsonObject
+            {
+                ["id"] = criterion[WorkflowCriterion.IdKey]?.DeepClone(),
+                ["description"] = criterion[WorkflowCriterion.DescriptionKey]?.DeepClone()
+            };
     }
 
     /// <summary>
@@ -259,6 +284,13 @@ internal static class TaskBoardAggregate
         {
             if (!needed.Any(value => value?.GetValue<string>() == section)) needed.Add(section);
             brief["complete"] = false;
+        }
+
+        if (task.Json["handoff"] is JsonObject handoff)
+        {
+            brief["handoffRevision"] = handoff["revision"]?.DeepClone();
+            brief["sections"]!.AsArray().Add("handoff");
+            Need("handoff");
         }
 
         if (task.Workflow is { } workflow && !Include(BoardTask.WorkflowKey, workflow.Json.DeepClone()))
@@ -456,6 +488,7 @@ internal static class TaskBoardAggregate
         var version = task.Version;
         if (!ExpectedVersionMatches(args, version)) return VersionConflict(version);
         var reports = context.Operation == RelayTools.ActionReport ? new JsonArray(args.DeepClone()) : args["actionReports"] as JsonArray ?? new JsonArray();
+        if (args.ContainsKey("handoff")) return TaskHandoff.Update(context, task);
         if (context.Operation == RelayTools.TaskUpdate && task.Owner.Length > 0 && task.Owner != context.SessionId)
         {
             // An administrator may repair an abandoned packet with its own authenticated session.
@@ -528,6 +561,8 @@ internal static class TaskBoardAggregate
                 task.Json[BoardTask.LastReviewerSessionKey] = reviewer.SessionId;
                 task.Json[BoardTask.LastReviewChatKey] = TaskWorkflow.ReviewChatKey(task, reviewer);
             }
+            if (task.Workflow?.State == WorkflowStates.Blocked && incoming.State == WorkflowStates.Ready)
+                task.Json[BoardTask.LastResumedAtKey] = context.Now.ToString("O");
             task.SetWorkflow(workflow);
             task.StampWaiting(incoming, context.Now);
             // A newly named target is asked to tell this board when it closes, so the task never waits on a session that is gone.
@@ -722,6 +757,11 @@ internal static class TaskBoardAggregate
             });
         summary["unresolvedActions"] = unresolved;
         summary["sections"] = new JsonArray(BoardTask.FactsKey, BoardTask.MessagesKey, BoardTask.ReportsKey, BoardTask.ActionsKey, BoardTask.AttemptHistoryKey);
+        if (task.Json["handoff"] is JsonObject handoff)
+        {
+            summary["handoffRevision"] = handoff["revision"]?.DeepClone();
+            summary["sections"]!.AsArray().Add("handoff");
+        }
         return summary;
     }
 

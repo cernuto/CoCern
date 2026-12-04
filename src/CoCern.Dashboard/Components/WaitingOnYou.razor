@@ -33,6 +33,21 @@
                         {
                             <p class="waiting-text">@item.Text</p>
                         }
+                        @if (item.Kind == DashboardWaitingKinds.HumanBlocker && item.DependentCount is > 0)
+                        {
+                            <details>
+                                <summary>@item.DependentCount @(item.DependentCount == 1 ? "task depends" : "tasks depend") directly on this task · last unfinished prerequisite for @item.LastPrerequisiteCount</summary>
+                                <ul>
+                                    @foreach (var dependent in item.Dependents)
+                                    {
+                                        <li>@dependent.TaskId · @(dependent.Remaining == 1 ? "Only this prerequisite remains" : $"{dependent.Remaining} unfinished prerequisites")</li>
+                                    }
+                                </ul>
+                                @if (item.DependentCount > item.Dependents.Length) { <small>Showing @item.Dependents.Length of @item.DependentCount dependent tasks.</small> }
+                            </details>
+                        }
+                        else if (item.Kind == DashboardWaitingKinds.HumanBlocker && item.DependentCount == 0)
+                        { <small>No open task depends directly on this task.</small> }
                         @foreach (var decision in item.Decisions)
                         {
                             <fieldset>

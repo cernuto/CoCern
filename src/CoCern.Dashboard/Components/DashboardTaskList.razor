@@ -3,6 +3,37 @@
 {
     <p role="status">@notice</p>
 }
+else if (BriefOnly)
+{
+    <section aria-label="Manager brief">
+        <h3>Since your last visit</h3>
+        @if (previousVisit is { } since)
+        {
+            <p class="muted">Latest review, return to ready, and completion per current task since @since.ToLocalTime().ToString("g") on this browser.</p>
+            var events = rows.Values.SelectMany(row => new[] { (Row: row, At: row.ReviewedAt, Label: "Source review reported"),
+                (Row: row, At: row.LastResumedAt, Label: "Task returned to ready after a blocker"),
+                (Row: row, At: row.CompletedAt, Label: "Task completed") }).Where(item => item.At > since).OrderByDescending(item => item.At).ToArray();
+            @if (events.Length == 0) { <p>No matching updates on the current board.</p> }
+            else
+            {
+                <ul>
+                    @foreach (var item in events)
+                    {
+                        <li><a href="@TaskLink(item.Row.TaskId)">@(item.Row.Title ?? item.Row.TaskId)</a> · @item.Label · @item.At?.ToLocalTime().ToString("g")</li>
+                    }
+                </ul>
+            }
+        }
+        else { <p class="muted">Your first recorded visit establishes the comparison for this board.</p> }
+        <h3>Pending task decisions</h3>
+        @{ var pendingDecisions = rows.Values.Where(row => row.WorkflowState == "blocked" && row.BlockerKind == "human_decision" && !row.HumanDecisionsAnswered).ToArray(); }
+        @if (pendingDecisions.Length == 0) { <p>No task is waiting for a decision.</p> }
+        else
+        {
+            <ul>@foreach (var row in pendingDecisions) { <li><a href="@TaskLink(row.TaskId)">@(row.Title ?? row.TaskId)</a> · @row.Blocker</li> }</ul>
+        }
+    </section>
+}
 else if (rows.Count == 0)
 {
     <p>No tasks on this board.</p>
@@ -23,7 +54,23 @@ else
                         <div>@(row.Milestone ?? row.Blocker ?? "No report yet")</div>
                         @if (row.UpdatedAt is { } at) { <small>@at.ToLocalTime().ToString("g") · @SessionLabel(row.UpdatedBy)</small> }
                     </td>
-                    <td>@(row.WorkflowState ?? "Unreported") @if (row.BlockerKind is { } kind) { <small>@kind</small> }</td>
+                    <td>
+                        @(row.WorkflowState ?? "Unreported") @if (row.BlockerKind is { } kind) { <small>@kind</small> }
+                        @if (row.Owner is { Length: > 0 } owner)
+                        {
+                            var session = Sessions.FirstOrDefault(item => item.RepositoryId == Repository && item.SessionId == owner);
+                            <div><small>Owner chat · @(session?.TurnLabel(sampledAt + sampleAge.Elapsed) ?? "Turn unknown")
+                                @if (session?.TurnObservedAt is { } atTurn) { <text> · @atTurn.ToLocalTime().ToString("g")</text> }</small></div>
+                        }
+                        @if (row.UnfinishedAction is { } action) { <div><small>Unfinished action · @action</small></div> }
+                        else if (row.UnresolvedActions == true) { <div><small>An action or its restoration is unfinished.</small></div> }
+                        @if (row.AnswersRecorded > 0)
+                        {
+                            <div><small>@row.AnswersRecorded @(row.AnswersRecorded == 1 ? "answer recorded" : "answers recorded") · @row.AnswersQueued queued
+                                @if (row.AnswersFailed > 0) { <text> · @row.AnswersFailed failed</text> }
+                            </small></div>
+                        }
+                    </td>
                     <td>@NextActor(row)</td>
                 </tr>
                 @if (expandedTask == row.TaskId)
@@ -31,6 +78,16 @@ else
                     <tr><td colspan="4">
                         <p>Owner: @ClaimLabel(row) · Version @row.Version</p>
                         @if (row.Blocker is { Length: > 0 } blocker) { <p>@blocker</p> }
+                        @if (row.ProviderRejected)
+                        {
+                            var alternatives = HandoffCandidates(row);
+                            <h3>Handoff candidates</h3>
+                            @if (alternatives.Length == 0) { <p>No alternate provider has a confirmed wake route for this task.</p> }
+                            else
+                            {
+                                <ul>@foreach (var peer in alternatives) { <li>@SessionLabel(peer.SessionId) · @peer.Provider on @DashboardFormat.Machine(peer) · quota unknown</li> }</ul>
+                            }
+                        }
                         @if (row.ParentTaskId is { } parent) { <p>Delegated from @parent</p> }
                         @if (rows.Values.Any(child => child.ParentTaskId == row.TaskId))
                         {

@@ -100,6 +100,9 @@ public sealed record DashboardWaiting
 /// </summary>
 public sealed record DashboardWaitingItem
 {
+    public int? DependentCount { get; init; }
+    public int LastPrerequisiteCount { get; init; }
+    public DashboardDependent[] Dependents { get; init; } = [];
     public long TaskVersion { get; init; }
     public DashboardHumanDecision[] Decisions { get; init; } = [];
     /// <summary>One of <see cref="DashboardWaitingKinds"/>.</summary>
@@ -122,6 +125,8 @@ public sealed record DashboardWaitingItem
     /// <summary>When the row leaves the list by itself. Null for a proposal, which waits until it is decided, and for an unresponsive chat, which leaves when its state does.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 }
+
+public sealed record DashboardDependent(string TaskId, int Remaining);
 
 public sealed record DashboardHumanDecision(string BlockerId, string Question, string RecheckCondition, string[] Options, string RecommendedOption, string? Answer, string? DeliveryFailure = null, string? ResendSessionId = null);
 /// <param name="SessionId">The intended recipient shown to the viewer. New deliveries require an open chat. Repeating a committed request returns its original receipt.</param>
