@@ -592,7 +592,12 @@ internal static class TaskBoardAggregate
             if (TaskWorkflow.CheckDependencies(board, task.TaskId, incoming) is { } dependency) return Error(dependency);
             if (incomingRef.StartsWith(StandingPreferences.GrantPrefix, StringComparison.Ordinal) && (board.Json["goalBindings"] as JsonObject)?[incomingRef[StandingPreferences.GrantPrefix.Length..]] is not null) task.Json["goalAuthorityRef"] = incomingRef;
             var completing = incoming.State == "completed" && (task.Workflow is not { } prior || prior.State != "completed");
-            if (completing && incoming.ReviewAuthorClient.Length > 0) task.Json[BoardTask.LastReviewerSessionKey] = context.SessionId;
+            if (completing && incoming.IsReview)
+            {
+                if (task.Owner != context.SessionId || task.LeaseUntil <= context.Now)
+                    return Error(WorkflowNotReady, new { reason = "the reviewer must hold the task" });
+                task.Json[BoardTask.LastReviewerSessionKey] = context.SessionId;
+            }
             if (task.Workflow?.State == WorkflowStates.Blocked && incoming.State == WorkflowStates.Ready)
                 task.Json[BoardTask.LastResumedAtKey] = context.Now.ToString("O");
             task.SetWorkflow(workflow);

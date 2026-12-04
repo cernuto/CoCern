@@ -636,6 +636,8 @@ public sealed class WorkflowRecord(JsonObject json)
     public const string ReviewAuthorClientKey = "reviewAuthorClient";
     public const string ReviewCommitKey = "reviewCommit";
     public string ReviewAuthorClient => Text(json, ReviewAuthorClientKey);
+    /// <summary>A review round: it names the author's client or pins the commit under review. Any session may review; it completes under its own claim.</summary>
+    public bool IsReview => ReviewAuthorClient.Length > 0 || Text(json, ReviewCommitKey).Length > 0;
     public const string PriorityKey = "priority";
     public const string RecheckEvidenceRefKey = "recheckEvidenceRef";
 

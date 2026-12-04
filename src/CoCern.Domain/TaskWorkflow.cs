@@ -252,6 +252,7 @@ internal static class TaskWorkflow
         if (task.Workflow is not { } workflow) return "has no workflow";
         if (workflow.Blockers.Any(blocker => blocker.Kind == AttentionWeights.ProviderRejection)) return "has a provider_rejection blocker";
         if (workflow.State != "ready") return "is " + workflow.State;
+        if (workflow.IsReview && !TargetsSession(workflow, session)) return "is a review targeted at another session";
         if (Validate(workflow.Json, null, TaskActions.HasUnresolved(task)) is not null) return "has an invalid workflow";
         if (TaskActions.HasUnresolved(task)) return "has an unresolved action";
         if (task.Owner is { Length: > 0 } owner && owner != session && task.LeaseUntil > now) return "is claimed by another session";
