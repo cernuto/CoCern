@@ -36,8 +36,31 @@ public sealed class WakeState : IDisposable
         {
             _connection.Open();
             Execute("PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS batches (route TEXT NOT NULL, batch TEXT PRIMARY KEY, status TEXT NOT NULL, at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages (route TEXT NOT NULL, message TEXT NOT NULL, batch TEXT NOT NULL, PRIMARY KEY(route,message)); CREATE TABLE IF NOT EXISTS printed (route TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(route,message)); UPDATE batches SET status='uncertain' WHERE status='reserved';");
+            EnsurePrintedStamp(_connection);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            // Nothing else ever removed these rows, so a long-lived waiter's database grew without bound. A wake whose mail is older than the retention
+            // is long past any retry or hold window, and its message ids no longer appear in an inbox, so forgetting them cannot wake a chat twice in practice.
+            Execute("UPDATE printed SET at=$at WHERE at IS NULL", at: now);
+            Execute("DELETE FROM messages WHERE batch IN (SELECT batch FROM batches WHERE at < $at); DELETE FROM batches WHERE at < $at; DELETE FROM printed WHERE at < $at", at: now - (long)Retention.TotalMilliseconds);
         }
         catch { _connection.Dispose(); _ownership.Dispose(); throw; }
+    }
+    /// <summary>How long the dedupe ledgers (batches, messages, printed) are kept; older rows are dropped when a database is opened.</summary>
+    internal static readonly TimeSpan Retention = TimeSpan.FromDays(30);
+
+    /// <summary>Gives the printed ledger the timestamp column retention needs. Rows from before it stay NULL until the owning waiter next opens the database and stamps them.</summary>
+    private static void EnsurePrintedStamp(SqliteConnection connection)
+    {
+        using var probe = connection.CreateCommand();
+        probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('printed') WHERE name='at'";
+        if ((long)probe.ExecuteScalar()! > 0) return;
+        try
+        {
+            using var alter = connection.CreateCommand();
+            alter.CommandText = "ALTER TABLE printed ADD COLUMN at INTEGER";
+            alter.ExecuteNonQuery();
+        }
+        catch (SqliteException exception) when (exception.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
     }
     public static string Key(params string[] parts) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(parts))));
     public bool IsUncertain(string route, DateTimeOffset? now = null)
@@ -96,7 +119,8 @@ public sealed class WakeState : IDisposable
         lock (_gate)
         {
             using var transaction = _connection.BeginTransaction();
-            foreach (var id in ids) Execute("INSERT OR IGNORE INTO printed(route,message) VALUES($route,$value)", route, Key(id));
+            var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (var id in ids) Execute("INSERT OR IGNORE INTO printed(route,message,at) VALUES($route,$value,$at)", route, Key(id), at);
             transaction.Commit();
         }
     }
@@ -142,10 +166,12 @@ public sealed class WakeState : IDisposable
             create.CommandText = "CREATE TABLE IF NOT EXISTS printed (route TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(route,message))";
             create.ExecuteNonQuery();
         }
+        EnsurePrintedStamp(connection);
         using (var insert = connection.CreateCommand())
         {
-            insert.CommandText = "INSERT OR IGNORE INTO printed(route,message) VALUES($route,$message)";
+            insert.CommandText = "INSERT OR IGNORE INTO printed(route,message,at) VALUES($route,$message,$at)";
             insert.Parameters.AddWithValue("$route", route);
+            insert.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             var message = insert.Parameters.AddWithValue("$message", "");
             foreach (var id in ids)
             {
