@@ -388,6 +388,30 @@ internal sealed class NativeJoin(string folder, AdapterOptions options, RelayFor
 
     private static string FencePath(NativeJoinBinding binding, string id) => Path.Combine(FenceDirectory(binding), NativeCheckout.Hash(binding.BindingKey + ":" + id) + ".json");
 
+    private const int FenceCapacity = 4096;
+
+    // A fence only guards an invocation id against replay. Long past any retry window it is dead weight, and without a sweep a long-lived binding
+    // reaches the capacity and refuses every mutation. Runs only when the folder is full; deletes only fence-shaped private files (64 or 67 bytes).
+    private static readonly TimeSpan FenceRetention = TimeSpan.FromDays(7);
+
+    private static int SweepExpiredFences(string directory)
+    {
+        var cutoff = DateTime.UtcNow - FenceRetention;
+        var removed = 0;
+        foreach (var file in Directory.EnumerateFiles(directory, "*.json").ToList())
+        {
+            try
+            {
+                var info = new FileInfo(file);
+                if (info.LastWriteTimeUtc >= cutoff || info.Length is not (64 or 67) || !NodeState.IsPrivateFile(file)) continue;
+                info.Delete();
+                removed++;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        return removed;
+    }
+
     private static (string Request, bool Legacy) MutationFence(NativeJoinBinding binding, SessionHandle handle, string id, string tool, JsonElement args, bool reserve)
     {
         var directory = FenceDirectory(binding);
@@ -413,7 +437,9 @@ internal sealed class NativeJoin(string folder, AdapterOptions options, RelayFor
         if (reserve)
         {
             SafeDirectory(directory, true);
-            if (Directory.EnumerateFiles(directory, "*.json").Take(4096).Count() == 4096) throw new Refused("native_invocation_capacity");
+            if (Directory.EnumerateFiles(directory, "*.json").Take(FenceCapacity).Count() == FenceCapacity
+                && (SweepExpiredFences(directory) == 0 || Directory.EnumerateFiles(directory, "*.json").Take(FenceCapacity).Count() == FenceCapacity))
+                throw new Refused("native_invocation_capacity");
             NodeState.WritePrivately(path, System.Text.Encoding.ASCII.GetBytes("v2:" + canonical));
         }
         return (request, false);
