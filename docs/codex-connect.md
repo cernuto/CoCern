@@ -10,6 +10,15 @@ The packaged [CoCern workflow skill](../skills/cocern-workflow/SKILL.md) guides 
 
 Repair keeps a working standard connection in standard mode. It does not re-enable disabled native hooks, replace unrelated settings or treat the absence of optional native hooks as damage.
 
+## Verify the guidance after an update
+
+On the hub PC, a development rollout publishes a versioned adapter and updates the development launcher's manifest. Codex and Claude Code can each have their own launcher connection. Check each configured client you intend to update. On a joined PC, check its installed client connection separately from its background node.
+
+1. Inspect the client’s CoCern tools. In `task_get`, look for `draft`, `nativeGoal`, and the `reviewHistory` and `reviewPacket` sections. The packet ID goes in `factKey`. In `task_update`, look for `reviewFinding` and `handoff`. Discovery requires no task creation or claim.
+2. Read `cocern://workflow` or open the no-argument `cocern_workflow` prompt from that same connection. Both should explain `confirmRevision`, `reviewFinding`, `replacesId` and `pickup_context`. Check the installed Codex skill independently at `~/.agents/skills/cocern-workflow/SKILL.md`. Setup preserves a customized file.
+3. On an administrator connection, inspect `analytics_query` for `pickup_context`. With on-demand tools enabled, use `tool_describe` with `name: "analytics_query"`. A worker can verify the task tools and workflow using its own permissions.
+4. To verify the hub also supports the advertised arguments, call `task_get` with only `draft: {"goal":"Verify the fix on Windows"}` plus the connection's required envelope. A compatible hub returns a `question` field. If the reply is a board listing, the hub needs the matching release. If the hub returns the expected shape but a client still shows the old schema, reconnect that client's CoCern server and inspect its list again.
+
 ## Existing native connections
 
 An existing native-mode choice is preserved. Its calls require genuine trusted hooks for the active Codex host/profile. SessionStart records a private pending intent without creating a directory row. The first genuine CoCern PreToolUse joins automatically, including when hooks were installed during the chat. A chat that never calls CoCern creates no native session. Hook trust stays under Codex's control; CoCern never writes approvals or fabricates a native event or call signature.

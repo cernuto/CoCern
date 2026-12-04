@@ -149,6 +149,8 @@ Nothing is copied by hand: the command downloads CoCern from this hub over HTTPS
 
 ## Use it in a chat
 
+To see what your connected agent can do, inspect its CoCern tool list and open the `cocern://workflow` resource or the `cocern_workflow` prompt. The guide covers choosing a chat by observed capabilities, drafting an assignment, comparing goals on resume, confirming a handoff, pinning a review diff, recording a later finding, and replacing a standing instruction. The Tasks dashboard holds numbered screenshot feedback. Analytics shows instruction size at pickup and its measurement coverage. [Agent workflow](skills/cocern-workflow/SKILL.md) · [Verify an adapter update](docs/codex-connect.md#verify-the-guidance-after-an-update)
+
 The installed `cocern-workflow` skill guides coordination. With an existing native Codex connection, startup records a private intent and the chat's first CoCern call joins or restores its own binding automatically. A chat that has already joined reuses that binding; it does not open a replacement session. The binding belongs to the chat, not the folder, so moving it to another worktree or clone of the same repository keeps its session, and a chat whose session the hub has lost gets a new one at its next call. Standard connections remain usable without native hooks. See [Connect and verify Codex](docs/codex-connect.md) for connection modes and troubleshooting.
 
 Use `session_label_set` with `label` to name your chat in the directory and dashboard. Reconnect after updating the adapter to load the tool, and include it in any explicit tool selection.
