@@ -67,8 +67,13 @@ internal static class RelayRequestGuard
         foreach (var numeric in IntegerFields) if (args.ContainsKey(numeric) && args[numeric] is null) args.Remove(numeric);
         if (NotWholeNumber(args) is { } numberField) return Replies.Error(InvalidArguments, new { field = numberField });
         if (tool.Name == RelayTools.ContextPut && args["content"] is null) return Replies.Error(InvalidArguments, new { field = "content" });
+        if (tool.Name == RelayTools.TaskGet && args.ContainsKey("nativeGoal") && Text(args, "section") != "resume")
+            return Replies.Error(InvalidArguments, new { field = "nativeGoal", requiredSection = "resume" });
         foreach (var flag in new[] { "includeNextWork", "attention", "attentionDetail", "seen", "headersOnly", "presentStanding", "includeStale", "includeDetails", "openOnly" })
             if (args.ContainsKey(flag) && (args[flag] is not JsonValue value || !value.TryGetValue<bool>(out _))) return Replies.Error(InvalidArguments, new { field = flag });
+        if (tool.Name == RelayTools.TaskGet && args.ContainsKey("draft") &&
+            new[] { "taskId", "section", "cursor", "limit", "sinceRevision", "snapshotRevision", "snapshotTag", "openOnly", "includeDetails", "ifNoneMatch" }.Any(args.ContainsKey))
+            return Replies.Error(InvalidArguments, new { field = "draft" });
         if (tool.Name == RelayTools.TaskGet && (args.ContainsKey("taskId") || args.ContainsKey("section") || args.ContainsKey("sinceRevision")))
         {
             var listField = new[] { "openOnly", "includeDetails", "snapshotTag" }.FirstOrDefault(args.ContainsKey);

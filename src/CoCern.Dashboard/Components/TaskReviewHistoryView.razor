@@ -1,0 +1,110 @@
+@using Microsoft.AspNetCore.SignalR.Client
+@implements IDisposable
+
+@if (Lookup)
+{
+    <form @onsubmit="OpenAsync" @onsubmit:preventDefault>
+        <label>Archived task ID <input @bind="input" maxlength="256" /></label>
+        <button type="submit" disabled="@busy">Open review history</button>
+    </form>
+}
+else if (!opened)
+{
+    <button type="button" disabled="@busy" @onclick="OpenAsync">Open review history</button>
+}
+@if (opened)
+{
+    <h4>Review history for @selectedTask</h4>
+    @if (Lookup && version.HasValue)
+    {
+        <task-captures @key="(Repository, Board, selectedTask)" data-repository="@Repository" data-board="@Board" data-task="@selectedTask"></task-captures>
+    }
+    @foreach (var item in entries)
+    {
+        <article>
+            @if (item.FindingId is { } finding)
+            {
+                <strong>Finding @finding · @item.Description</strong>
+                <p>Code reported @item.Presence at the reviewed revision. @item.Evidence</p>
+                <p>Finding reported by @item.FindingReporter · @item.FindingRecordedAt</p>
+            }
+            <p>@item.PacketId · @item.Source · @item.Reviewer · @item.RecordedAt</p>
+            @if (item.Conclusion is { Length: > 0 }) { <p>@item.Conclusion</p> }
+            <p>Reviewed <code>@item.Commit</code></p>
+            @if (item.BaseCommit is { } baseline)
+            {
+                <p>Base <code>@baseline</code></p>
+                <button type="button" disabled="@busy" @onclick="() => ReadDiffAsync(item.PacketId)">Show changes</button>
+                @if (diffId == item.PacketId && diff is not null)
+                {
+                    <p role="status">@diff.Status</p>
+                    @if (diff.Patch is { Length: > 0 } patch) { <pre style="overflow:auto;max-height:32rem">@patch</pre> }
+                }
+            }
+            else { <p>Base revision unrecorded. The exact diff is unavailable.</p> }
+        </article>
+    }
+    @if (nextCursor is { } cursor) { <button type="button" disabled="@busy" @onclick="() => ReadPageAsync(cursor)">More review history</button> }
+}
+@if (message is not null) { <p role="status">@message</p> }
+
+@code {
+    [Parameter, EditorRequired] public HubConnection Connection { get; set; } = null!;
+    [Parameter] public string? TaskId { get; set; }
+    [Parameter] public string? Repository { get; set; }
+    [Parameter] public string? Board { get; set; }
+    [Parameter] public bool Lookup { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly List<DashboardReviewEntry> entries = [];
+    private string input = "", selectedTask = "";
+    private string? message, diffId;
+    private DashboardPinnedDiff? diff;
+    private bool busy, opened;
+    private long? version;
+    private int? nextCursor;
+
+    protected override Task OnInitializedAsync()
+    {
+        input = TaskId ?? "";
+        return Lookup && input.Length > 0 ? OpenAsync() : Task.CompletedTask;
+    }
+
+    private async Task OpenAsync()
+    {
+        selectedTask = (Lookup ? input : TaskId)?.Trim() ?? "";
+        entries.Clear();
+        version = null;
+        nextCursor = null;
+        diff = null;
+        opened = selectedTask.Length > 0;
+        if (opened) await ReadPageAsync(0);
+        else message = "Enter a task ID.";
+    }
+
+    private async Task ReadPageAsync(int cursor)
+    {
+        busy = true;
+        try
+        {
+            var page = await Connection.InvokeAsync<DashboardReviewHistoryPage>("ReadReviewHistory", selectedTask, cursor, version, lifetime.Token);
+            entries.AddRange(page.Items);
+            version = page.Version;
+            nextCursor = page.NextCursor;
+            message = entries.Count == 0 ? "No review packets or findings recorded." : null;
+        }
+        catch (Exception) { message = "Task unavailable or changed. Reopen its review history."; opened = Lookup; nextCursor = null; }
+        finally { busy = false; }
+    }
+
+    private async Task ReadDiffAsync(string packetId)
+    {
+        if (version is not { } current) return;
+        busy = true;
+        diffId = packetId;
+        try { diff = await Connection.InvokeAsync<DashboardPinnedDiff>("ReadPinnedDiff", selectedTask, packetId, current, lifetime.Token); }
+        catch (Exception) { diff = new("Comparison unavailable. Reopen the task to retry.", null); }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

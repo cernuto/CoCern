@@ -102,6 +102,8 @@ internal static class TaskWorkflow
         if (workflow[WorkflowRecord.ReviewAuthorClientKey] is { } client &&
             (client is not JsonValue value || !value.TryGetValue<string>(out var author) || author is not ("codex" or "claude"))) return InvalidWorkflow;
         if (prior?.ReviewAuthorClient is { Length: > 0 } original && Text(workflow, WorkflowRecord.ReviewAuthorClientKey) != original) return InvalidWorkflow;
+        if (workflow["reviewBaseCommit"] is not null && (!TaskReviewHistory.IsCommit(workflow["reviewBaseCommit"])
+            || workflow[WorkflowRecord.ReviewCommitKey] is null)) return InvalidWorkflow;
         if (workflow[WorkflowRecord.ReviewCommitKey] is not null)
         {
             var commit = Text(workflow, WorkflowRecord.ReviewCommitKey);

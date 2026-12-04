@@ -91,6 +91,11 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
                 var kind = Scalar(criterion, "evidenceKind")?.Replace('_', ' ') ?? "kind unreported";
                 return $"{label}\nEvidence ({kind}): {evidence}";
             }
+            if (entry.TryGetProperty("goalComparison", out var goal))
+            {
+                var status = Scalar(goal, "status") switch { "matches" => "wording matches", "text_differs" => "wording differs", _ => "unknown" };
+                return $"Goal comparison · {status}\nBoard: {Scalar(goal, "boardGoal")}\nNative client at {Scalar(goal, "observedAt")}: {Scalar(goal, "nativeGoal")}";
+            }
             var by = Scalar(entry, "author");
             if (Scalar(entry, "text") is { } message) return $"{by} · {Scalar(entry, "at")}\n{message}";
             var title = $"{Scalar(entry, "actionId")} · {Scalar(entry, "outcome")} · {by} · {Scalar(entry, "at")}";
@@ -101,6 +106,42 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
         }).ToArray();
         boards.AuthorizedScope(Context);
         return new(version, reports, page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.Number ? next.GetInt32() : null);
+    }
+
+    public async Task<DashboardReviewHistoryPage> ReadReviewHistory(string taskId, int cursor, long? version)
+    {
+        var (repository, board, caller) = boards.AuthorizedScope(Context);
+        var args = JsonSerializer.SerializeToElement(new { repositoryId = repository, boardId = board, taskId, section = "reviewHistory", cursor, limit = 4 });
+        var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet, args, Context.ConnectionAborted);
+        if (!reply.Ok || (version.HasValue && version != reply.Version)) throw new HubException("Task unavailable or changed.");
+        using var data = JsonDocument.Parse(reply.DataJson);
+        var page = data.RootElement;
+        var items = page.GetProperty("items").EnumerateArray().Select(entry =>
+        {
+            var packet = entry.TryGetProperty("packet", out var nested) ? nested : entry;
+            return new DashboardReviewEntry(Scalar(packet, "id")!, Scalar(packet, "baseCommit"), Scalar(packet, "commit")!, Scalar(packet, "source")!,
+                Scalar(packet, "reviewer"), Scalar(packet, "recordedAt"), Scalar(packet, "conclusion"), Scalar(entry, "findingId"),
+                Scalar(entry, "description"), Scalar(entry, "presence"), Scalar(entry, "evidence"), Scalar(entry, "reporter"), Scalar(entry, "recordedAt"));
+        }).ToArray();
+        boards.AuthorizedScope(Context);
+        return new(reply.Version, items, page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.Number ? next.GetInt32() : null);
+    }
+
+    public async Task<DashboardPinnedDiff> ReadPinnedDiff(string taskId, string packetId, long version,
+        [Microsoft.AspNetCore.Mvc.FromServices] DocRepositoryRegistry registry, [Microsoft.AspNetCore.Mvc.FromServices] GitCli git)
+    {
+        var (repository, board, caller) = boards.AuthorizedScope(Context);
+        var token = Context.ConnectionAborted;
+        var args = JsonSerializer.SerializeToElement(new { repositoryId = repository, boardId = board, taskId, section = "reviewPacket", factKey = packetId });
+        var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet, args, token);
+        if (!reply.Ok || reply.Version != version) return new("The review changed or is unavailable. Reopen the task.", null);
+        using var data = JsonDocument.Parse(reply.DataJson);
+        var root = data.RootElement;
+        var result = registry.Find(repository) is { } repo
+            ? await DashboardReviewComparison.DiffAsync(repo, git, Scalar(root, "baseCommit"), Scalar(root, "commit"), token)
+            : new DashboardPinnedDiff("This repository has no registered local clone.", null);
+        boards.AuthorizedScope(Context);
+        return result;
     }
 
     public async Task<DashboardRevisionComparison> CompareReview(string commit, string branch, int? pullRequest,

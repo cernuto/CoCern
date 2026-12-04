@@ -53,7 +53,7 @@ public sealed class RelayApplication : IRelayApplication
         router = new(aggregates, claims,
             new SessionTools(aggregates, standing, attentionOptions, anomaly, docTools, searchOn: search is not null, analyticsOn: analytics is not null && !ReferenceEquals(analytics, AnalyticsTool.Off)),
             new StatusTools(aggregates, standing, attentionOptions, orders, telemetry),
-            new MessageTools(aggregates, machineDirectory, attentionOptions, telemetry, incarnation),
+            new MessageTools(aggregates, machineDirectory, attentionOptions, telemetry, incarnation, observations),
             new PeerTools(aggregates, machineDirectory, incarnation),
             new SearchTools(search, analytics ?? AnalyticsTool.Off),
             docTools, admin ?? AdminTools.Off, new SessionContextTools(grains, contextCatalog, tokens, canonicalRepository));

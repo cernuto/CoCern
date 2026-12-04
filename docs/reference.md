@@ -167,9 +167,17 @@ For one task, start with `taskId` and `section: "brief"`. A brief keeps current 
 
 ### Workflow
 
+While drafting an assignment, a Manager can open **Check an assignment draft** in the Manager brief or call `task_get` with `draft: { "goal": "Verify the fix on Windows", "target": "Windows", "acceptance": "" }` and omit the task ID. The read returns at most one optional question about the evidence needed, environment or measurable outcome. It creates no task. Include the answer in the normal task packet when it changes the assignment.
+
+Expand a task in the dashboard and open **Annotated screenshots** to see a capture with numbered notes. A dashboard administrator can choose a screenshot, mark two corners or enter pixel coordinates, add notes, and save the capture for other authorized reviewers. Each pin stays in the original image's pixel coordinate system. The hub retains up to 16 captures per task and 16 pins per capture. The PNG limit is 2 MiB. Retrying an identical capture reuses its original entry. A coordination reset clears captures and analytics snapshots exclude them.
+
 When delegating a task, pass its parent's task ID as `parentTaskId` on `task_update`. The parent must exist on the same board and the link must be acyclic. Pass `null` to remove an explicit parent. The Tasks page also groups assignments under an approved goal's root when they have no explicit parent. Use `dependsOn` for prerequisites that affect scheduling.
 
 An `action_report` or an entry in `task_update.actionReports` can attach a source review using `"review": {"commit": "<full Git SHA>", "branch": "feature/refresh", "pullRequest": 42, "conclusion": "Refresh race fixed"}`. The pull request number is optional. The report records the authenticated reviewer. Expand the task row to read its reports, inspect the revision and see the number of commits added on the named local branch when the reviewed commit is its ancestor. Comparison uses the repository's registered local clone. A missing branch, unknown commit or divergent history leaves the comparison unavailable.
+
+Supply `review.baseCommit` on a report or `workflow.reviewBaseCommit` with `workflow.reviewCommit` on a review workflow to pin both ends of the comparison. A report for the same reviewed revision can inherit the workflow's base. The hub saves a packet with each review report and each completed pinned workflow. Open **Review history** on the task, or enter its archived task ID on the Tasks page. **Show changes** reads the two pinned objects from the registered clone even after a branch or worktree disappears. The preview displays up to 48 KiB and labels truncation or missing revisions. Historical reports without a recorded base show their reviewed commit.
+
+Read `task_get` with `section: "reviewHistory"` to page through packets and later findings. On reopening a task, a worker can submit `task_update.reviewFinding` with a stable `id`, a `packetId` from that task, a `description`, `presence` (`present`, `absent`, or `uncertain`), and `evidence` giving the supporting reference or reason for uncertainty. Presence records the reporter’s assessment of whether the affected code existed at the reviewed revision. Each finding keeps its packet snapshot and reporter. Repeating an identical finding ID records a single finding, while changing its meaning requires a new ID. The hub retains the latest 32 packets and up to 32 findings per task.
 
 Add `workflow` to `task_update`:
 
@@ -234,6 +242,10 @@ Use `task_get` with `section: "handoff"` to see the source observation, receipt,
 
 Omit the recipient to leave a checkpoint. A subsequent worker with the active task claim can confirm that checkpoint. An optional `contextRef` points to an exact retained entry part in the same repository, including its generation and version. For a provider rejection, the expanded task can suggest a chat on the other client with a current wake route. Provider quota is unknown.
 
+Expand a task and open **Compare chats for assignment** for the chat, client, PC, direct wake source, and the time of each retained successful foreground inbox, decision, and event-wait call. The handoff candidate list offers the same detail. Agents can read `chat_directory` with the candidate’s `targetSessionId` for these observations. An expired route reads stale in the dashboard. A client operation without a recorded successful call reads unknown.
+
+When a chat resumes a task, read `task_get` with the task ID and `section: "resume"`. If the chat can inspect its active native goal, send `nativeGoal: { "objective": "...", "observedAt": "<ISO timestamp with offset>" }`. The response shows the current board goal, the observed wording, its timestamp and whether the texts differ. A worker holding the live claim can save that same object with a versioned `task_update`. The expanded task shows the comparison. A resume read with no observation can reuse only the caller’s own observation under its current claim generation and identifies it as previously reported. Other chats and older tasks have unknown native goals. Treat differing wording as a prompt to check scope.
+
 An action whose session closed before it reported is stranded. The board marks it `ownerClosed`, ends the task's claim, and raises a `stranded` item to the repository's managers, one per action, which closes once the action is reported or recovered. Recover it with `action_report` and `recover: true`:
 
 - An administrator can recover any action, from its own session, without an `outcome`.
@@ -280,6 +292,7 @@ A board's approved instructions (lines) and active permissions (grants). Approve
 ```
 
 - Anyone can `standing_propose` a line or grant; an administrator approves it with `standing_put` and `approve`. Proposals never autoexpire because of age or the proposing session closing; dismiss obsolete proposals manually.
+- For an explicit instruction replacement, propose `{"line":{"replacesId":"port","text":"Use port 8090.","reason":"The service moved from port 8070."}}`. The existing line keeps its ID. The proposal freezes its prior wording and approval timestamp. The decision shows both wordings and the reason, and approval checks the frozen terms before applying the change. Recent changes retain the approved replacement details. A stale proposal can be dismissed.
 - The dashboard offers **Approve**, **Dismiss** and **Remove** against the exact repository and board, using revision checks and existing standing operations. Approval activates eligible content; dismissal discards a pending proposal, and removal deletes the selected standing item. Nothing is autoapproved.
 - Expired grants remain visible but inactive. Grant authority requires a matching `authorityRef` and valid scope and expiry; it never overrides client permissions.
 - Read it all with `task_get`, no `taskId`, `section: "standing"`.
@@ -432,6 +445,8 @@ Fixed rules spot wasteful patterns. No AI runs in the hub.
 **Team rules.** When one tip rule fires for 5 different sessions in 7 days, the hub proposes its line as a standing line, from `cocern-hub`. Nothing changes until an administrator approves it.
 
 ### Analytics
+
+**Instruction footprint at pickup** groups standing instruction text, task brief replies and retained context replies around newly acquired complete claims. It counts delivered UTF-8 bytes and estimates tokens at four bytes per token. The report shows category averages alongside observed pickups and samples. Only an unambiguous match within ten minutes on either side counts. Task-addressed reads match their task. A repository-shared context read without a task must have a single eligible pickup in that chat. Transport metadata and unchanged replies are excluded from reading sizes. Activity outside this coverage remains unknown. No instruction or context text is stored in these measurements.
 
 Every hour the hub copies the database into `data/analytics`, leaving out sessions, inboxes, credentials and replay caches, and converts it for DuckDB. Queries never touch the live database. One copy is kept, so expect about the database's size on disk.
 

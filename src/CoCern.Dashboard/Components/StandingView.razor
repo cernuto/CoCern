@@ -29,11 +29,16 @@
                         {
                             <li @key="proposal.Id">
                                 <div class="standing-proposal-heading"><strong>@(proposal.Kind switch { "line" => "Instruction", "grant" => "Access grant", _ => proposal.Kind })@(proposal.Replaces ? " (edit)" : "")</strong><BbBadge Variant="BadgeVariant.SoftWarning">Pending approval</BbBadge></div>
-                                <p class="standing-proposal-text">@proposal.Summary</p>
+                                @if (proposal.Replacement is { } replacement)
+                                {
+                                    <LineReplacementDetails Replacement="replacement" />
+                                    @if (proposal.ReplacementStale) { <p>The instruction changed after this proposal. Dismiss it and propose an update against the current wording.</p> }
+                                }
+                                else { <p class="standing-proposal-text">@proposal.Summary</p> }
                                 <div class="standing-meta"><span>Proposed by @proposal.ProposedBy</span><time title="@DashboardFormat.Timestamp(proposal.ProposedAt)">@DashboardFormat.Ago(proposal.ProposedAt, Now)</time></div>
                                 <p class="standing-id">Proposal ID: @proposal.Id</p>
                                 @if (proposal.PresentedBy.Length > 0) { <p>Question presented to chat @proposal.PresentedBy at @DashboardFormat.Timestamp(proposal.PresentedAt). No answer recorded.</p> }
-                                <BbButton Type="ButtonType.Button" Variant="ButtonVariant.Default" Disabled='@Unavailable(board, proposal.Id, "proposal")' OnClick='() => DecideStandingAsync(board, proposal.Id, "approve", "proposal")'>Approve</BbButton>
+                                <BbButton Type="ButtonType.Button" Variant="ButtonVariant.Default" Disabled='@(proposal.ReplacementStale || Unavailable(board, proposal.Id, "proposal"))' OnClick='() => DecideStandingAsync(board, proposal.Id, "approve", "proposal")'>Approve</BbButton>
                                 <BbButton Type="ButtonType.Button" Variant="ButtonVariant.Outline" Disabled='@Unavailable(board, proposal.Id, "proposal")' OnClick='() => DecideStandingAsync(board, proposal.Id, "remove", "proposal")'>Dismiss</BbButton>
                             </li>
                         }
@@ -151,6 +156,7 @@
                         {
                             <li>
                                 <p class="standing-record-text">@string.Join(" ", change.Changes)</p>
+                                @foreach (var replacement in change.Replacements) { <LineReplacementDetails Replacement="replacement" /> }
                                 <div class="standing-meta"><span>Revision @change.Revision</span><span>By @change.By</span><time title="@DashboardFormat.Timestamp(change.At)">@DashboardFormat.Ago(change.At, Now)</time></div>
                                 <DecisionEvidence Evidence="change.Decision" />
                             </li>

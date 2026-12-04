@@ -127,6 +127,8 @@ public sealed partial class SqliteStore : IActivitySink, IActivityCounterSource
             foreground.ExecuteNonQuery();
         using (var verifiedCall = Command("CREATE INDEX IF NOT EXISTS ix_activity_log_mcp_verified ON activity_log(repository_id, session_id, at_ticks) WHERE kind='call' AND ok=1 AND background_call=0 AND call_origin='mcp' AND tool<>'session_open';", transaction))
             verifiedCall.ExecuteNonQuery();
+        using (var capabilities = Command("CREATE INDEX IF NOT EXISTS ix_activity_log_chat_capability ON activity_log(repository_id, session_id, tool, at_ticks DESC) WHERE kind='call' AND ok=1 AND background_call=0 AND call_origin='mcp' AND tool IN ('check_inbox','record_decision','event_wait');", transaction))
+            capabilities.ExecuteNonQuery();
         void AddColumns(string table, IEnumerable<(string Column, string Type)> additions)
         {
             var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

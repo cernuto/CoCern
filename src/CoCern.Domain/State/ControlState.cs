@@ -396,6 +396,7 @@ public sealed class DirectoryEntry(JsonObject json)
     public const string FreshUntilKey = SessionPresence.FreshUntilKey;
     public const string LocalWakeProviderKey = "localWakeProvider";
     public const string LocalWakeFreshUntilKey = "localWakeFreshUntil";
+    public const string LocalWakeObservedAtKey = "localWakeObservedAt";
     public const string LocalWakeIncarnationKey = "localWakeIncarnation";
     public const string AvailabilityKey = SessionPresence.AvailabilityKey;
     public const string ActiveAtKey = SessionRecord.ActiveAtKey;
@@ -411,7 +412,7 @@ public sealed class DirectoryEntry(JsonObject json)
         (LabelKey, null), (BindingKey, StateShape.Any), (BindingVersionKey, null), (ObservedAtKey, null), (FreshUntilKey, null), (AvailabilityKey, null), (ActiveAtKey, null),
         (NativeParticipant.Id, null), (NativeParticipant.Generation, null), (NativeParticipant.Request, null),
         (OwnsWorkKey, null), (WorkSeqKey, null), (MailHeldAtKey, null),
-        (LocalWakeProviderKey, null), (LocalWakeFreshUntilKey, null), (LocalWakeIncarnationKey, null));
+        (LocalWakeProviderKey, null), (LocalWakeFreshUntilKey, null), (LocalWakeObservedAtKey, null), (LocalWakeIncarnationKey, null));
 
     /// <summary>The keys that never leave the directory in a worker listing: the secret, the principal and the directory's own marks.</summary>
     private static readonly string[] Private = [SessionTokenKey, PrincipalIdKey, NativeParticipant.Id, NativeParticipant.Generation, NativeParticipant.Request, OwnsWorkKey, WorkSeqKey, MailHeldAtKey];
@@ -461,6 +462,7 @@ public sealed class DirectoryEntry(JsonObject json)
         {
             json[LocalWakeProviderKey] = wakeProvider;
             json[LocalWakeFreshUntilKey] = until.ToString("O");
+            json[LocalWakeObservedAtKey] = presence.ObservedAt?.ToString("O");
             json[LocalWakeIncarnationKey] = presence.HubIncarnation;
         }
         var reported = new JsonObject();
@@ -513,6 +515,7 @@ public sealed class DirectoryEntry(JsonObject json)
         if (Date(json, LocalWakeFreshUntilKey) <= now || Text(json, LocalWakeIncarnationKey) != hubIncarnation)
             copy.Remove(LocalWakeProviderKey);
         copy.Remove(LocalWakeFreshUntilKey);
+        copy.Remove(LocalWakeObservedAtKey);
         copy.Remove(LocalWakeIncarnationKey);
         var stale = Date(copy, FreshUntilKey) <= now || Text(copy, HubIncarnationKey) != hubIncarnation;
         copy["stale"] = stale; copy.Remove(HubIncarnationKey);

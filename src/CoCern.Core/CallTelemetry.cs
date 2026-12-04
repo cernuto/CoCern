@@ -74,6 +74,8 @@ internal sealed class CallTelemetry(IActivitySink activity, ITokenCounter? count
                 RequestText = requestText, ReplyText = replyText,
                 ReplyTokens = counter is null ? null : trace.ReplyTokens
             });
+            if (ok && trace.BackgroundCall != true && args is not null && reply is not null && trace.SessionId is { Length: > 0 } recipient)
+                RecordPickupContext(tool, args, trace.At, recipient, reply);
             if (ok && args is not null && trace.SessionId is { Length: > 0 } sessionId
                 && (tool == RelayTools.SessionOpen || StandingDelivery.Carries(tool))
                 && reply!.DataJson.Contains("\"standing\"", StringComparison.Ordinal)
@@ -149,6 +151,57 @@ internal sealed class CallTelemetry(IActivitySink activity, ITokenCounter? count
     {
         var full = !args.ContainsKey("sinceRevision") && !(trace.KnownEtag is { Length: > 0 } known && known == RelayEtag.Of(reply.DataJson));
         RecordBoardRuleEvent(args, sessionId, trace.At, full ? "full" : "delta_or_unchanged");
+    }
+
+    private void RecordPickupContext(string tool, JsonObject args, DateTimeOffset at, string sessionId, RelayReply reply)
+    {
+        var taskRead = tool == RelayTools.TaskGet && Text(args, "section") == "brief" && Text(args, "taskId").Length > 0;
+        var retainedRead = tool is RelayTools.SessionContextGet or RelayTools.SessionContextSearch;
+        if (!taskRead && !retainedRead && tool != RelayTools.TaskClaim
+            && !reply.DataJson.Contains("\"standing\"", StringComparison.Ordinal)) return;
+
+        using var document = JsonDocument.Parse(reply.DataJson);
+        var data = document.RootElement;
+        if (data.ValueKind != JsonValueKind.Object) return;
+        var taskId = Text(args, "taskId");
+        if (tool == RelayTools.TaskClaim && data.TryGetProperty("taskId", out var claimed) && claimed.ValueKind == JsonValueKind.String)
+            taskId = claimed.GetString() ?? "";
+        var target = taskId.Length == 0 ? null : TaskTarget(args, taskId);
+        void Record(string category, int bytes)
+        {
+            activity.Record(new ActivityEvent
+            {
+                Timestamp = at, Kind = ActivityEvent.PickupContext, RepositoryId = Text(args, "repositoryId"),
+                SessionId = sessionId, Code = category, Ok = true, Target = target ?? TaskTarget(args, ""), ReplyBytes = bytes
+            });
+        }
+        if (tool == RelayTools.TaskClaim && target is not null
+            && data.TryGetProperty("newlyAcquired", out var acquired) && acquired.ValueKind == JsonValueKind.True
+            && data.TryGetProperty("complete", out var complete) && complete.ValueKind == JsonValueKind.True
+            && data.TryGetProperty("claimGeneration", out var generation) && generation.ValueKind == JsonValueKind.Number)
+            Record("pickup:" + generation.GetRawText(), 0);
+
+        if (data.TryGetProperty("standing", out var standing) && standing.ValueKind == JsonValueKind.Object
+            && standing.TryGetProperty("lines", out var lines) && lines.ValueKind == JsonValueKind.Array)
+        {
+            var bytes = 0;
+            foreach (var line in lines.EnumerateArray())
+                if (line.ValueKind == JsonValueKind.Object && line.TryGetProperty("text", out var content) && content.ValueKind == JsonValueKind.String)
+                    bytes += Encoding.UTF8.GetByteCount(content.GetString()!);
+            Record("Standing instructions", bytes);
+        }
+        if ((!taskRead && !retainedRead) || data.TryGetProperty("unchanged", out var unchanged) && unchanged.ValueKind == JsonValueKind.True) return;
+        if (retainedRead && data.TryGetProperty("taskIds", out var tasks) && tasks.ValueKind == JsonValueKind.Array && tasks.GetArrayLength() == 1
+            && tasks[0].ValueKind == JsonValueKind.String && tasks[0].GetString() is { Length: > 0 } linked)
+            target = TaskTarget(args, linked);
+        // Count the returned content fields, excluding transport, inbox and permission attachments.
+        var contentBytes = 0;
+        foreach (var property in data.EnumerateObject())
+        {
+            if (property.Name is "standing" or "toolSettings" or "attention" or "pendingWork" or "etag" or "connectionTrace") continue;
+            contentBytes += Encoding.UTF8.GetByteCount(property.Value.GetRawText());
+        }
+        Record(taskRead ? "Task brief" : "Retained context", contentBytes);
     }
 
     private void RecordBoardRuleEvent(JsonObject args, string sessionId, DateTimeOffset at, string code)

@@ -155,7 +155,9 @@ public sealed class BoardTask(JsonObject json)
         (HumanAnswerDeliveriesKey, StateShape.Map(StateShape.Object(("messageId", null), ("recipient", null), ("author", null), ("retargeted", null), ("failure", null)))),
         (ReportsKey, TaskReport.Shape), (MessagesKey, TaskMessage.Shape), (FactsKey, StateShape.Any), (CompletedAtKey, null), (UpdatedAtKey, null), (UpdatedByKey, null),
         (HumanSinceKey, null), (HoldSinceKey, null), (LastResumedAtKey, null), (ArchivedAtKey, null), ("goalAuthorityRef", null), ("parentTaskId", null),
-        (LastReviewerSessionKey, null), (LastReviewChatKey, null), ("handoff", StateShape.Any));
+        (LastReviewerSessionKey, null), (LastReviewChatKey, null), ("handoff", StateShape.Any),
+        (TaskGoalObservation.Key, StateShape.Object(("sessionId", null), ("claimGeneration", null), ("objective", null), ("observedAt", null))),
+        (TaskReviewHistory.Packets, StateShape.Any), (TaskReviewHistory.Findings, StateShape.Any));
 
     /// <summary>A new task: version 0, with no actions, conversation, reports or facts yet.</summary>
     public static BoardTask Create(string taskId) => new(new JsonObject
@@ -549,8 +551,8 @@ public sealed class TaskReport(JsonObject json)
 
     public static StateShape Shape { get; } = StateShape.Object(
         (ActionIdKey, null), (AttemptKey, null), (OutcomeKey, null), (RestorationKey, null), (ReportKey, StateShape.Any), (AtKey, null), (AuthorKey, null), (SessionIdKey, null),
-        (RecoveredKey, null), (OverrodeKey, null), (HistoricalKey, null),
-        ("review", StateShape.Object(("commit", null), ("branch", null), ("pullRequest", null), ("conclusion", null))));
+        (RecoveredKey, null), (OverrodeKey, null), (HistoricalKey, null), ("reviewPacketId", null),
+        ("review", StateShape.Object(("commit", null), ("baseCommit", null), ("branch", null), ("pullRequest", null), ("conclusion", null))));
 
     public static TaskReport Create(string actionId, long attempt, string outcome, string restoration, JsonNode? report, DateTimeOffset at, string author, string sessionId) =>
         new(new JsonObject
@@ -640,7 +642,7 @@ public sealed class WorkflowRecord(JsonObject json)
 
     public static StateShape Shape { get; } = StateShape.Object(
         (StateKey, null), (PacketKey, WorkflowPacket.Shape), (CriteriaKey, WorkflowCriterion.Shape), (BlockersKey, WorkflowBlocker.Shape), (DependsOnKey, null),
-        (TargetSessionIdKey, null), (ReviewAuthorClientKey, null), (ReviewCommitKey, null), (PriorityKey, null), (RecheckEvidenceRefKey, null));
+        (TargetSessionIdKey, null), (ReviewAuthorClientKey, null), (ReviewCommitKey, null), ("reviewBaseCommit", null), (PriorityKey, null), (RecheckEvidenceRefKey, null));
 
     public JsonObject Json => json;
 
@@ -951,10 +953,11 @@ public sealed class StandingProposal(JsonObject json)
     public const string PresentedRequestKey = "presentedRequest";
     public const string PresentedRevisionKey = "presentedRevision";
     public const string PresentedEffectKey = "presentedEffect";
+    public const string ReplacementKey = "lineReplacement";
 
     public static StateShape Shape { get; } = StateShape.Object(
         (IdKey, null), (ProposedByKey, null), (SessionIdKey, null), (ProposedAtKey, null), (HubKey, null), (LineKey, StandingLine.ProposedShape), (GrantKey, StandingGrant.ProposedShape),
-        (PresentedByKey, null), (PresentedPrincipalKey, null), (PresentedAtKey, null), (PresentedRequestKey, null), (PresentedRevisionKey, null), (PresentedEffectKey, null), ("goalTaskId", null));
+        (PresentedByKey, null), (PresentedPrincipalKey, null), (PresentedAtKey, null), (PresentedRequestKey, null), (PresentedRevisionKey, null), (PresentedEffectKey, null), (ReplacementKey, StateShape.Any), ("goalTaskId", null));
 
     /// <summary>A session's proposal; its line or grant is added next.</summary>
     public static StandingProposal BySession(string id, string proposedBy, string sessionId, DateTimeOffset proposedAt) =>
@@ -1007,7 +1010,8 @@ public static class StandingChange
     public const string ChangesKey = "changes";
     public const string ChangesTotalKey = "changesTotal";
 
-    public static StateShape Shape { get; } = StateShape.Object((RevisionKey, null), (ByKey, null), (AtKey, null), (ChangesKey, null), (ChangesTotalKey, null), (StandingDecision.Key, StandingDecision.Shape));
+    public const string ReplacementsKey = "lineReplacements";
+    public static StateShape Shape { get; } = StateShape.Object((RevisionKey, null), (ByKey, null), (AtKey, null), (ChangesKey, null), (ChangesTotalKey, null), (ReplacementsKey, StateShape.Any), (StandingDecision.Key, StandingDecision.Shape));
 
     public static JsonObject Create(long revision, string by, DateTimeOffset at, IReadOnlyList<string> changes)
     {

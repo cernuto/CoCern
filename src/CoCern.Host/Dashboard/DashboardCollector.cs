@@ -123,7 +123,8 @@ public sealed class DashboardCollector : BackgroundService
                         observation = observation with
                         {
                             Sessions = observation.Sessions.Select(session => priorActivity.TryGetValue((session.RepositoryId, session.SessionId), out var prior)
-                                ? session with { LastActivityAt = prior.LastActivityAt, FirstMcpCallAt = prior.FirstMcpCallAt }
+                                ? session with { LastActivityAt = prior.LastActivityAt, FirstMcpCallAt = prior.FirstMcpCallAt,
+                                    LastInboxReadAt = prior.LastInboxReadAt, LastDecisionCallAt = prior.LastDecisionCallAt, LastEventWaitAt = prior.LastEventWaitAt }
                                 : session).ToArray()
                         };
                     }

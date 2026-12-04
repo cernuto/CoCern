@@ -61,11 +61,18 @@ public sealed class AnalyticsSnapshotScrubTests
             Assert.Equal(chat.Token, stored[AggregateKinds.Session][ReadModels.SessionTokenKey]!.GetValue<string>());
             Assert.All(ReadModels.PrivateStateKeys, key => Assert.Contains(stored.Values, state => state.ContainsKey(key)));
 
+            var privateImage = Encoding.UTF8.GetBytes("private captured pixels from the dashboard");
+            var capture = new CoCern.Contracts.Dashboard.CaptureUpload(privateImage, [new(1, 2, 3, 4, "Clipped amount")]);
+            Assert.True(await store.SaveCaptureAsync("repo", "default", "T-1", "capture", "reviewer", capture, default));
+            Assert.True(await store.SaveCaptureAsync("repo", "default", "T-1", "capture", "reviewer", capture, default));
+            Assert.Single(await store.ListCapturesAsync("repo", "default", "T-1", default));
+            Assert.Null(await store.CaptureImageAsync("other-repo", "default", "T-1", "capture", default));
             await store.CreateAnalyticsSnapshotAsync(snapshotPath);
 
             using (var snapshot = Open(snapshotPath))
             {
                 var copied = States(snapshot);
+                Assert.Equal(0L, Count(snapshot, "SELECT count(*) FROM sqlite_master WHERE name='task_captures'"));
                 Assert.Equal(ReadModels.SnapshotKinds.Order(), copied.Keys.Order());
                 foreach (var (kind, state) in copied)
                 {
@@ -80,6 +87,7 @@ public sealed class AnalyticsSnapshotScrubTests
             }
             // Nor are the session's secret and the lock's latest stored reply anywhere in the file, free pages included.
             var file = File.ReadAllBytes(snapshotPath);
+            Assert.Equal(-1, file.AsSpan().IndexOf(privateImage));
             Assert.Equal(-1, file.AsSpan().IndexOf(Encoding.UTF8.GetBytes(chat.Token)));
             Assert.Equal(-1, file.AsSpan().IndexOf(Encoding.UTF8.GetBytes(lastRenewal)));
         }

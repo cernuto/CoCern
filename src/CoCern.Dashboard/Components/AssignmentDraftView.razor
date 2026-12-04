@@ -1,0 +1,21 @@
+@using CoCern.Contracts
+
+<details>
+    <summary>Check an assignment draft</summary>
+    <form @onsubmit="CheckDraft" @onsubmit:preventDefault>
+        <p><label>Goal <input required maxlength="4096" @bind="goal" /></label></p>
+        <p><label>Target <input maxlength="4096" @bind="target" /></label></p>
+        <p><label>Acceptance criteria <input maxlength="4096" @bind="acceptance" /></label></p>
+        <button type="submit">Check for a clarification</button>
+    </form>
+    @if (suggestion is not null) { <p role="status">@suggestion</p> }
+</details>
+
+@code {
+    private string goal = "";
+    private string target = "";
+    private string acceptance = "";
+    private string? suggestion;
+
+    private void CheckDraft() => suggestion = AssignmentDraft.Question(goal, target, acceptance) ?? "No clarification suggested.";
+}

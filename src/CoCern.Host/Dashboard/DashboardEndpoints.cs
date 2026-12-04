@@ -142,6 +142,7 @@ public static class DashboardEndpoints
         }).RequireAuthorization(DashboardSecurity.Policy);
         api.MapGet("/snapshot", (DashboardCollector collector) => Results.Ok(collector.Current)).RequireAuthorization(DashboardSecurity.Policy);
         api.MapDashboardRetainedContext();
+        api.MapMethods("/task-captures", ["GET", "POST"], DashboardTaskCaptures.HandleAsync).RequireAuthorization(DashboardSecurity.Policy);
         api.MapGet("/efficiency", (HttpContext context, DashboardEfficiency efficiency) => efficiency.GetAsync(context)).RequireAuthorization(DashboardSecurity.Policy);
         api.MapGet("/database/reset", DashboardDatabaseManagement.ReadAsync).RequireAuthorization(DashboardSecurity.Policy);
         api.MapPost("/database/reset", DashboardDatabaseManagement.ScheduleAsync).RequireAuthorization(DashboardSecurity.Policy);

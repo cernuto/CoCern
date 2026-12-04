@@ -71,6 +71,8 @@ internal static partial class StandingPreferences
     {
         var effect = new JsonObject { ["id"] = proposal.Id, ["k"] = AttentionKinds.StandingProposal, ["b"] = boardId };
         if (proposal.Json["goalTaskId"] is JsonNode goalTaskId) effect["goalTaskId"] = goalTaskId.DeepClone();
+        if (proposal.Json[StandingProposal.ReplacementKey] is JsonObject replacement)
+            effect["replacementReason"] = replacement["reason"]?.DeepClone();
         if (proposal.Line is { } line && proposal.Grant is null)
         {
             var id = line.Id(proposal.Id);
@@ -114,6 +116,7 @@ internal static partial class StandingPreferences
         var admin = context.Caller.PrincipalId;
         // "+" adds, "~" replaces (an edit), "-" removes; only line, grant and setting changes advance the revision.
         var changes = new List<string>();
+        var replacements = new JsonArray();
         void SetLine(string id, string text, string author)
         {
             SetApprovedLine(next, id, text, author, context, changes);
@@ -141,6 +144,8 @@ internal static partial class StandingPreferences
             {
                 if (next.Proposal(id) is not { } proposal) return Error(NotFound, new { id });
                 if (ApproveProposal(next, proposal, context, changes) is { } refusal) return refusal;
+                if (proposal.Json[StandingProposal.ReplacementKey] is JsonObject replacement)
+                    replacements.Add(replacement.DeepClone());
             }
         }
         if (args.ContainsKey("lines"))
@@ -187,7 +192,9 @@ internal static partial class StandingPreferences
         // Measure exactly what readers get from the new standing: the reply sessions' attachments come from, and the task_get view.
         if (Oversized(next, context.Now) is { } tooLarge) return tooLarge;
         var history = next.History;
-        history.Add(StandingChange.Create(updated, admin, context.Now, changes));
+        var entry = StandingChange.Create(updated, admin, context.Now, changes);
+        if (replacements.Count > 0) entry[StandingChange.ReplacementsKey] = replacements;
+        history.Add(entry);
         while (history.Count > RelayLimits.StandingHistoryEntries) history.RemoveAt(0);
         board.SetStanding(next);
         foreach (var decided in changes.Where(change => change.StartsWith("approve:", StringComparison.Ordinal) || change.StartsWith("-proposal:", StringComparison.Ordinal)))
@@ -219,6 +226,22 @@ internal static partial class StandingPreferences
         if (args.ContainsKey("line"))
         {
             if (ReadLine(args["line"], idRequired: false, out var lineId, out var text) is { } field) return Invalid("line." + field);
+            var terms = args["line"]!.AsObject();
+            if (terms.ContainsKey("replacesId") || terms.ContainsKey("reason"))
+            {
+                if (!Identifier(terms["replacesId"], out var target) || (lineId.Length > 0 && lineId != target))
+                    return Invalid("line.replacesId");
+                if (standing.Line(target) is not { } prior) return Error(NotFound, new { lineId = target });
+                if (terms["reason"] is not JsonValue reasonValue || !reasonValue.TryGetValue<string>(out var reason)
+                    || string.IsNullOrWhiteSpace(reason) || reason.Length > RelayLimits.MaxStandingLineLength) return Invalid("line.reason");
+                if (prior.Text == text) return Invalid("line.text");
+                lineId = target;
+                proposal.Json[StandingProposal.ReplacementKey] = new JsonObject
+                {
+                    ["id"] = target, ["previousText"] = prior.Text, ["newText"] = text, ["reason"] = reason,
+                    ["approvedAt"] = prior.Json[StandingLine.ApprovedAtKey]?.DeepClone()
+                };
+            }
             proposal.Line = StandingLine.Proposed(lineId, text);
         }
         else

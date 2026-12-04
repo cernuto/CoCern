@@ -57,6 +57,8 @@ internal static partial class StandingPreferences
         var effectiveChange = changes.Any(change => change.StartsWith("+", StringComparison.Ordinal) || change.StartsWith("~", StringComparison.Ordinal));
         if (effectiveChange) next.Revision++;
         var entry = StandingChange.Create(next.Revision, context.Caller.PrincipalId, context.Now, changes);
+        if (outcome == "approve" && proposal.Json[StandingProposal.ReplacementKey] is JsonObject replacement)
+            entry[StandingChange.ReplacementsKey] = new JsonArray(replacement.DeepClone());
         entry[StandingDecision.Key] = evidence.DeepClone();
         next.History.Add(entry);
         while (next.History.Count > RelayLimits.StandingHistoryEntries) next.History.RemoveAt(0);
@@ -79,6 +81,10 @@ internal static partial class StandingPreferences
             if (ReadLine(line.Json, idRequired: false, out _, out var text) is { } invalid) return Invalid("line." + invalid);
             var id = line.Id(proposal.Id);
             if (next.HasGrant(id)) return Invalid("approve", id);
+            if (proposal.Json[StandingProposal.ReplacementKey] is JsonObject replacement
+                && (next.Line(id) is not { } previous || previous.Text != Text(replacement, "previousText")
+                    || !JsonNode.DeepEquals(previous.Json[StandingLine.ApprovedAtKey], replacement["approvedAt"])))
+                return Error(RelayErrorCodes.VersionConflict, new { lineId = id, reason = "The instruction changed after this replacement was proposed." }, next.Revision);
             SetApprovedLine(next, id, text, proposal.ProposedBy, context, changes, evidence);
         }
         else if (proposal.Grant is { } grant && proposal.Line is null)

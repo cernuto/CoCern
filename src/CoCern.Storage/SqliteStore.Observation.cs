@@ -122,7 +122,9 @@ public sealed partial class SqliteStore : IRelayObservationSource
             if (!open && closed.Contains(chat.SessionId)) continue;
             // The stored label is the hub's own and follows a rename through session_bind; the announced one is the node's copy, which can lag.
             if (open && session!.RepositoryId == chat.RepositoryId)
-                chat = session with { MachineId = chat.MachineId, MachineName = chat.MachineName, Provider = chat.Provider, IsMapped = chat.IsMapped, Reachable = chat.Reachable, RouteFreshUntil = chat.RouteFreshUntil, Label = string.IsNullOrEmpty(session.Label) ? chat.Label : session.Label };
+                chat = session with { MachineId = chat.MachineId, MachineName = chat.MachineName, Provider = chat.Provider, IsMapped = chat.IsMapped, Reachable = chat.Reachable,
+                    RouteFreshUntil = chat.RouteFreshUntil, RouteObservedAt = chat.RouteObservedAt, RouteEvidenceSource = chat.RouteEvidenceSource,
+                    Label = string.IsNullOrEmpty(session.Label) ? chat.Label : session.Label };
             sessions.Add(chat.SessionId, chat);
         }
         foreach (var session in persisted.Values)
@@ -191,8 +193,15 @@ public sealed partial class SqliteStore : IRelayObservationSource
             if (Stopwatch.GetElapsedTime(started) > ObservationBudget) return ids;
             // Each scalar is a covering-index seek. Background watchers and startup probes cannot verify an in-chat call.
             using var command = Command("""
+                WITH capability AS NOT MATERIALIZED (
+                    SELECT tool, at_ticks FROM activity_log WHERE repository_id=$repository AND session_id=$session
+                    AND kind='call' AND ok=1 AND background_call=0 AND call_origin='mcp' AND tool IN ('check_inbox','record_decision','event_wait') AND at_ticks <= $now
+                )
                 SELECT (SELECT at_ticks FROM activity_log WHERE repository_id=$repository AND session_id=$session AND kind='call' AND ok=1 AND at_ticks <= $now ORDER BY at_ticks DESC LIMIT 1),
-                       (SELECT at_ticks FROM activity_log WHERE repository_id=$repository AND session_id=$session AND kind='call' AND ok=1 AND background_call=0 AND call_origin='mcp' AND tool<>'session_open' AND at_ticks <= $now ORDER BY at_ticks LIMIT 1);
+                       (SELECT at_ticks FROM activity_log WHERE repository_id=$repository AND session_id=$session AND kind='call' AND ok=1 AND background_call=0 AND call_origin='mcp' AND tool<>'session_open' AND at_ticks <= $now ORDER BY at_ticks LIMIT 1),
+                       (SELECT MAX(at_ticks) FROM capability WHERE tool='check_inbox'),
+                       (SELECT MAX(at_ticks) FROM capability WHERE tool='record_decision'),
+                       (SELECT MAX(at_ticks) FROM capability WHERE tool='event_wait');
                 """);
             var repository = command.Parameters.AddWithValue("$repository", "");
             var sessionId = command.Parameters.AddWithValue("$session", "");
@@ -209,7 +218,10 @@ public sealed partial class SqliteStore : IRelayObservationSource
                     sessions[session.SessionId] = session with
                     {
                         LastActivityAt = new DateTimeOffset(reader.GetInt64(0), TimeSpan.Zero),
-                        FirstMcpCallAt = reader.IsDBNull(1) ? null : new DateTimeOffset(reader.GetInt64(1), TimeSpan.Zero)
+                        FirstMcpCallAt = reader.IsDBNull(1) ? null : new DateTimeOffset(reader.GetInt64(1), TimeSpan.Zero),
+                        LastInboxReadAt = reader.IsDBNull(2) ? null : new DateTimeOffset(reader.GetInt64(2), TimeSpan.Zero),
+                        LastDecisionCallAt = reader.IsDBNull(3) ? null : new DateTimeOffset(reader.GetInt64(3), TimeSpan.Zero),
+                        LastEventWaitAt = reader.IsDBNull(4) ? null : new DateTimeOffset(reader.GetInt64(4), TimeSpan.Zero)
                     };
             }
             return [];
@@ -221,7 +233,8 @@ public sealed partial class SqliteStore : IRelayObservationSource
     private void ProjectLocalWakeRoutes(Dictionary<string, DashboardSession> sessions, DateTimeOffset now, string incarnationId)
     {
         using var command = Command($"""
-            SELECT entry.key, json_extract(entry.value, '$.{DirectoryEntry.LocalWakeProviderKey}'), json_extract(entry.value, '$.{DirectoryEntry.LocalWakeFreshUntilKey}')
+            SELECT entry.key, json_extract(entry.value, '$.{DirectoryEntry.LocalWakeProviderKey}'), json_extract(entry.value, '$.{DirectoryEntry.LocalWakeFreshUntilKey}'),
+                   json_extract(entry.value, '$.{DirectoryEntry.LocalWakeObservedAtKey}')
             FROM grain_state g, json_each(json_extract(g.payload, '$.Value.Json'), '$.{ControlState.SessionsKey}') entry
             WHERE g.state_name='control' AND g.grain_type='cocern.control' AND g.grain_key=$key
               AND json_extract(entry.value, '$.{DirectoryEntry.LocalWakeIncarnationKey}')=$incarnation
@@ -238,7 +251,8 @@ public sealed partial class SqliteStore : IRelayObservationSource
             if (provider is not (ChatProviders.Codex or ChatProviders.Claude)) continue;
             var session = sessions[reader.GetString(0)];
             if (!session.Reachable || session.RouteFreshUntil < until)
-                sessions[session.SessionId] = session with { Provider = provider, IsMapped = true, Reachable = true, RouteFreshUntil = until };
+                sessions[session.SessionId] = session with { Provider = provider, IsMapped = true, Reachable = true, RouteFreshUntil = until,
+                    RouteEvidenceSource = "hub watcher", RouteObservedAt = !reader.IsDBNull(3) && DateTimeOffset.TryParse(reader.GetString(3), out var at) ? at : null };
         }
     }
 
@@ -395,7 +409,7 @@ public sealed partial class SqliteStore : IRelayObservationSource
                     MachineId = id, MachineName = name, IsMapped = provider.Length > 0 && !provider.Equals(ChatProviders.Unknown, StringComparison.OrdinalIgnoreCase),
                     Reachable = ReadModels.IsReachable(provider, Flag(chat, AnnouncedChat.WakeableKey), Flag(chat, AnnouncedChat.WaiterRunningKey), lastSeen, now),
                     ReportedAt = lastSeen, FreshUntil = lastSeen?.Add(DiscoveryLimits.LivenessTimeout),
-                    RouteFreshUntil = lastSeen?.Add(DiscoveryLimits.LivenessTimeout)
+                    RouteFreshUntil = lastSeen?.Add(DiscoveryLimits.LivenessTimeout), RouteObservedAt = lastSeen, RouteEvidenceSource = "node announcement"
                 };
                 if (string.IsNullOrEmpty(session.SessionId)) continue;
                 var candidate = new ObservedChat(grainKey, session);

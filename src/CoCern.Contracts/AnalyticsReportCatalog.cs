@@ -9,6 +9,7 @@ public static class AnalyticsReportCatalog
     [
         new(AnalyticsQueryNames.TokensPerTask, "Reported tokens per task", "Average self-reported model tokens for tasks with a usage report; unreported tasks are excluded.", "tokens/task"),
         new(AnalyticsQueryNames.CallsPerTask, "Tool calls per task", "Average tool calls naming a task; calls without a task are excluded.", "calls/task"),
+        new(AnalyticsQueryNames.PickupContext, "Instruction footprint at pickup", "Estimated tokens by delivered content category, with the number of uniquely attributable pickups.", "est. tokens/pickup"),
         new(AnalyticsQueryNames.MessagesPerTask, "Messages per task", "Average task messages for tasks touched during the period; direct chat messages are excluded.", "messages/task"),
         new(AnalyticsQueryNames.ContextByRole, "Reply bytes by role", "Average relay reply bytes per session by role, including background and unknown calls; this does not measure model context.", "bytes/session"),
         new(AnalyticsQueryNames.BlockedTime, "Blocked time", "Average hours of ended blocked spells; open spells are counted separately. Retained history may omit older transitions.", "hours"),

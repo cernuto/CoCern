@@ -1,4 +1,9 @@
 <h2>@Repository / @Board</h2>
+@if (!BriefOnly && notice is null && connection is { } reviewConnection)
+{
+    var archivedRequest = RequestedTask is { } requested && !rows.ContainsKey(requested) ? requested : null;
+    <TaskReviewHistoryView @key="(reviewConnection, archivedRequest)" Lookup="true" Connection="reviewConnection" TaskId="@archivedRequest" Repository="@Repository" Board="@Board" />
+}
 @if (notice is not null)
 {
     <p role="status">@notice</p>
@@ -6,6 +11,7 @@
 else if (BriefOnly)
 {
     <section aria-label="Manager brief">
+        <AssignmentDraftView />
         <h3>Since your last visit</h3>
         @if (previousVisit is { } since)
         {
@@ -86,8 +92,11 @@ else
                             else
                             {
                                 <ul>@foreach (var peer in alternatives) { <li>@SessionLabel(peer.SessionId) · @peer.Provider on @DashboardFormat.Machine(peer) · quota unknown</li> }</ul>
+                                <ChatCapabilities Chats="alternatives" Title="Handoff capability evidence" Now="@(sampledAt + sampleAge.Elapsed)" />
                             }
                         }
+                        <ChatCapabilities Chats="@(Sessions.Where(session => session.RepositoryId == Repository).OrderBy(session => session.MachineName).ThenBy(session => session.Label).ToArray())"
+                                          Title="Compare chats for assignment" Now="@(sampledAt + sampleAge.Elapsed)" />
                         @if (row.ParentTaskId is { } parent) { <p>Delegated from @parent</p> }
                         @if (rows.Values.Any(child => child.ParentTaskId == row.TaskId))
                         {
@@ -101,6 +110,7 @@ else
                         }
                         @if (connection is { } hub)
                         {
+                            <task-captures @key="(Repository, Board, row.TaskId)" data-repository="@Repository" data-board="@Board" data-task="@row.TaskId"></task-captures>
                             <DashboardTaskReports @key="(hub, row.TaskId, row.Version)" Row="row" Connection="hub" ReviewerLabel="@SessionLabel(row.Review?.Reviewer)" />
                         }
                     </td></tr>

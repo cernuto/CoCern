@@ -79,6 +79,7 @@ public sealed partial class SqliteStore
             Run($"""
                 DROP TABLE IF EXISTS search_index;
                 DROP TABLE IF EXISTS search_docs;
+                DROP TABLE IF EXISTS task_captures;
                 DELETE FROM due_work WHERE state_name NOT IN {SnapshotStates};
                 DELETE FROM grain_state WHERE state_name NOT IN {SnapshotStates};
                 UPDATE grain_state

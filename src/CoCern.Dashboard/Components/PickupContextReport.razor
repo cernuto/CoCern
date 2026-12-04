@@ -1,0 +1,25 @@
+<section class="surface" aria-labelledby="pickup-context-title">
+    <h3 id="pickup-context-title">Instruction footprint at pickup</h3>
+    @if (Report is { Error: null } && Report.Rows.FirstOrDefault(x => x.Key == "Observed pickups") is { } totals)
+    {
+        <p>Average estimated tokens per measured pickup, using four UTF-8 bytes per token. Counts show measured pickups out of all observed pickups in each period.</p>
+        <table>
+            <thead><tr><th scope="col">Delivered content</th><th scope="col">Current period</th><th scope="col">Previous period</th></tr></thead>
+            <tbody>
+            @foreach (var row in Report.Rows.Where(x => x.Key != totals.Key))
+            {
+                <tr><th scope="row">@row.Key</th><td>@Measurement(row.Current, row.CurrentCount, totals.CurrentCount)</td><td>@Measurement(row.Previous, row.PreviousCount, totals.PreviousCount)</td></tr>
+            }
+            </tbody>
+        </table>
+        <p>Only delivered content within ten minutes of one matching claim counts. Missing readings, ambiguous overlaps and activity before collection began have unknown coverage.</p>
+    }
+    else { <p>Pickup measurements are unavailable for this snapshot.</p> }
+</section>
+
+@code {
+    [Parameter] public DashboardAnalyticsQuery? Report { get; set; }
+
+    private static string Measurement(double? estimate, long count, long total) =>
+        $"{(estimate is { } value ? value.ToString("N1") : "Unknown")} ({count:N0} of {total:N0} pickups)";
+}

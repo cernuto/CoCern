@@ -239,6 +239,11 @@ internal static class TaskActions
                 ["commit"] = review["commit"]!.DeepClone(), ["branch"] = review["branch"]!.DeepClone(),
                 ["pullRequest"] = review["pullRequest"]?.DeepClone(), ["conclusion"] = review["conclusion"]!.DeepClone()
             };
+            var snapshot = entry.Json["review"]!.AsObject();
+            if (review["baseCommit"] is { } suppliedBase) snapshot["baseCommit"] = suppliedBase.DeepClone();
+            else if (task.Workflow is { } workflow && string.Equals(Text(workflow.Json, "reviewCommit"), Text(review, "commit"), StringComparison.OrdinalIgnoreCase)
+                && workflow.Json["reviewBaseCommit"] is { } pinnedBase) snapshot["baseCommit"] = pinnedBase.DeepClone();
+            entry.Json["reviewPacketId"] = TaskReviewHistory.Capture(task, snapshot, session, context.Now.ToString("O"), $"action {id}, attempt {attempt}");
         }
         if (recovery) entry.Recovered = true;
         if (overriding && IsTerminal(outcome)) entry.Overrode = Abandoned;
@@ -308,5 +313,5 @@ internal static class TaskActions
     }
 
     /// <summary>Whether a request also changes shared task content, which administrative cleanup paths may not do.</summary>
-    public static bool CarriesMilestone(JsonObject args) => args.ContainsKey("patch") || args.ContainsKey("notes") || args.ContainsKey("message") || args.ContainsKey("parentTaskId") || args.ContainsKey("review");
+    public static bool CarriesMilestone(JsonObject args) => args.ContainsKey("patch") || args.ContainsKey("notes") || args.ContainsKey("message") || args.ContainsKey("parentTaskId") || args.ContainsKey("review") || args.ContainsKey("reviewFinding");
 }

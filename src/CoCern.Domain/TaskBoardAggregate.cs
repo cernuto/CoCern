@@ -52,6 +52,14 @@ internal static class TaskBoardAggregate
     {
         switch (context.Operation)
         {
+            case RelayTools.TaskGet when context.Args.ContainsKey("draft"):
+                if (taskId.Length != 0 || context.Args["draft"] is not JsonObject draft ||
+                    context.Args.ContainsKey("section") || context.Args.ContainsKey("sinceRevision") ||
+                    draft.Any(field => field.Key is not ("goal" or "target" or "acceptance") ||
+                        field.Value is not JsonValue value || !value.TryGetValue<string>(out var input) || input.Length > 4096) ||
+                    string.IsNullOrWhiteSpace(Text(draft, "goal")))
+                    return Error(InvalidArguments, new { field = "draft" });
+                return Ok(new { question = AssignmentDraft.Question(Text(draft, "goal"), Text(draft, "target"), Text(draft, "acceptance")) });
             case Operations.NextWork: return TaskWorkflow.NextWork(context);
             case Operations.Standing: return StandingPreferences.Read(context);
             case GoalOrderDelivery.BoardOperation: return GoalOrderDelivery.CheckBoard(context);
@@ -61,7 +69,8 @@ internal static class TaskBoardAggregate
             case RelayTools.RecordDecision: return StandingPreferences.RecordDecision(context);
             case Operations.StandingProposeHub: return StandingPreferences.ProposeFromHub(context);
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "standing": return StandingPreferences.View(context.State, context.Now);
-            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "brief" or "reviewBrief" or "handoff": return Error(InvalidArguments, new { required = "taskId" });
+            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "resume": return Error(InvalidArguments, new { required = "taskId" });
+            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "brief" or "reviewBrief" or "reviewHistory" or "reviewPacket" or "handoff": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0: return context.Args.ContainsKey("sinceRevision") ? DeltaPage(board, context.Args) : ListTasks(board, context);
             case RelayTools.ContextGet: return GetContext(context);
             case RelayTools.ContextPut: return PutContext(context);
@@ -94,6 +103,7 @@ internal static class TaskBoardAggregate
         }
         return context.Operation switch
         {
+            RelayTools.TaskGet when Text(context.Args, "section") == "resume" => TaskGoalObservation.Read(context, task),
             RelayTools.TaskGet => ReadTask(context.Args, task),
             RelayTools.ClaimRenew or RelayTools.ClaimRelease => RenewOrRelease(context, task),
             RelayTools.TaskClaim => Claim(context, task),
@@ -206,8 +216,12 @@ internal static class TaskBoardAggregate
     {
         var version = task.Version;
         var section = Text(args, "section");
+        if (section == "resume") return Ok(new { taskId = task.TaskId, archived = true, boardGoal = task.Workflow?.Packet?.Goal, status = "unknown", reason = "archived task has no active claim" }, version);
         if (section == "brief") return Brief(args, task);
         if (section == "handoff") return TaskHandoff.Read(task);
+        if (section == "reviewHistory") return Page(TaskReviewHistory.History(task), args) with { Version = version };
+        if (section == "reviewPacket") return TaskReviewHistory.Packet(task, Text(args, "factKey")) is { } packet
+            ? Ok(packet, version) : Error(NotFound);
         if (section == "reviewBrief")
         {
             if (task.Workflow is not { } reviewWorkflow) return Error(NotFound);
@@ -238,7 +252,8 @@ internal static class TaskBoardAggregate
         {
             ["packet"] = workflow.Packet?.Json.DeepClone(),
             ["state"] = workflow.State,
-            ["reviewCommit"] = workflow.Json[WorkflowRecord.ReviewCommitKey]?.DeepClone()
+            ["reviewCommit"] = workflow.Json[WorkflowRecord.ReviewCommitKey]?.DeepClone(),
+            ["reviewBaseCommit"] = workflow.Json["reviewBaseCommit"]?.DeepClone()
         };
         foreach (var criterion in workflow.CriterionList?.OfType<JsonObject>() ?? [])
             yield return new JsonObject
@@ -497,12 +512,36 @@ internal static class TaskBoardAggregate
             if (!packetRecovery || task.LeaseUntil > context.Now) return Error(OwnerConflict);
             if (TaskActions.HasUnresolved(task)) return Error(UnresolvedAction);
         }
+        TaskReviewHistory.PreservePreviousWorkflow(task);
+        if (args.ContainsKey("reviewFinding"))
+        {
+            if (context.Operation != RelayTools.TaskUpdate || args["reviewFinding"] is not JsonObject finding)
+                return Error(InvalidArguments, new { field = "reviewFinding" });
+            if (TaskReviewHistory.AddFinding(task, finding, context.SessionId, context.Now) is { } reason)
+                return Error(InvalidArguments, new { field = "reviewFinding", reason });
+        }
         if (args.ContainsKey("parentTaskId"))
         {
             if (context.Operation != RelayTools.TaskUpdate || !TaskDashboardSummary.ValidParent(board, task.TaskId, args["parentTaskId"]))
                 return Error(InvalidArguments, new { field = "parentTaskId" });
             if (args["parentTaskId"] is null) task.Json.Remove("parentTaskId");
             else task.Json["parentTaskId"] = args["parentTaskId"]!.DeepClone();
+        }
+        if (args.ContainsKey(TaskGoalObservation.Key))
+        {
+            if (context.Operation != RelayTools.TaskUpdate || task.Owner != context.SessionId || task.LeaseUntil <= context.Now)
+                return Error(ClaimRequired);
+            if (TaskGoalObservation.Decode(args, context.Now, out var observed) is { } invalidGoal) return invalidGoal;
+            var previousGoal = TaskGoalObservation.Current(task);
+            if (previousGoal is not null && string.CompareOrdinal(JsonFields.Text(observed!, "observedAt"), JsonFields.Text(previousGoal, "observedAt")) <= 0
+                && !JsonNode.DeepEquals(observed!["objective"], previousGoal["objective"]))
+                return Error(InvalidArguments, new { field = TaskGoalObservation.Key, reason = "older or conflicting native goal observation" });
+            if (previousGoal is null || string.CompareOrdinal(JsonFields.Text(observed!, "observedAt"), JsonFields.Text(previousGoal, "observedAt")) > 0)
+            {
+                observed!["sessionId"] = context.SessionId;
+                observed["claimGeneration"] = task.ClaimGeneration;
+                task.Json[TaskGoalObservation.Key] = observed;
+            }
         }
         var priorStatus = task.Actions.ToDictionary(x => x.Key, x => x.Value is JsonObject action ? new TaskAction(action).Status : "", StringComparer.Ordinal);
         var priorStranded = task.ActionRecords.Where(TaskActions.IsStranded).Select(action => action.ActionId).ToList();
@@ -569,6 +608,9 @@ internal static class TaskBoardAggregate
             if (incoming.TargetSessionId is { Length: > 0 } target && (priorWorkflow is null || new WorkflowRecord(priorWorkflow).TargetSessionId != target) && context.Key.Length > 0)
                 context.Send(target, new SessionTargetWatch(context.Repository, target, context.Key, Text(args, "boardId", "default")));
             // Archiving counts from completion; reopening clears it.
+            if (completing && workflow[WorkflowRecord.ReviewCommitKey] is { } reviewedCommit)
+                TaskReviewHistory.Capture(task, new JsonObject { ["commit"] = reviewedCommit.DeepClone(), ["baseCommit"] = workflow["reviewBaseCommit"]?.DeepClone() },
+                    context.SessionId, context.Now.ToString("O"), "Completed review workflow");
             if (completing) task.CompletedAt = context.Now;
             else if (incoming.State != "completed") task.ClearCompletedAt();
             if (completing) unblocked = TaskWorkflow.Unblocked(board, task.TaskId);
@@ -757,6 +799,8 @@ internal static class TaskBoardAggregate
             });
         summary["unresolvedActions"] = unresolved;
         summary["sections"] = new JsonArray(BoardTask.FactsKey, BoardTask.MessagesKey, BoardTask.ReportsKey, BoardTask.ActionsKey, BoardTask.AttemptHistoryKey);
+        if (task.Json.ContainsKey(TaskReviewHistory.Packets) || task.Json.ContainsKey(TaskReviewHistory.Findings))
+            summary["sections"]!.AsArray().Add("reviewHistory");
         if (task.Json["handoff"] is JsonObject handoff)
         {
             summary["handoffRevision"] = handoff["revision"]?.DeepClone();

@@ -97,6 +97,36 @@ public sealed class StandingManagementTests
     }
 
     [Fact]
+    public async Task Explicit_replacement_preserves_competing_edits_and_records_the_approved_wording()
+    {
+        var app = new LocalApplication();
+        var original = app.ProposeLine();
+        Assert.Equal(200, Status(await DashboardStandingManagement.DecideAsync(Context(Decision(original, "approve")), app)));
+        string Replace(string wording)
+        {
+            var result = app.Apply("standing_propose", new JsonObject
+            {
+                ["sessionId"] = "worker-session",
+                ["line"] = new JsonObject { ["replacesId"] = "rule", ["text"] = wording, ["reason"] = "The release procedure changed." }
+            });
+            Assert.True(result.Ok, result.Code);
+            return JsonNode.Parse(result.DataJson)!["proposalId"]!.GetValue<string>();
+        }
+        var first = Replace("Read the release report.");
+        var competing = Replace("Read the old report.");
+        Assert.Equal(200, Status(await DashboardStandingManagement.DecideAsync(Context(Decision(first, "approve") with { ExpectedRevision = 1 }), app)));
+        var saved = app.State.Value.Json;
+        Assert.Equal(409, Status(await DashboardStandingManagement.DecideAsync(Context(Decision(competing, "approve") with { ExpectedRevision = 2 }), app)));
+        Assert.Equal(saved, app.State.Value.Json);
+        var board = BoardReadModels.Standing("repo/default", JsonNode.Parse(saved)!["standing"]!.ToJsonString(), null);
+        Assert.True(Assert.Single(board.Proposals).ReplacementStale);
+        var record = Assert.Single(board.History[0].Replacements);
+        Assert.Equal("Run smoke tests.", record.PreviousText);
+        Assert.Equal("Read the release report.", record.NewText);
+        Assert.Equal("The release procedure changed.", record.Reason);
+    }
+
+    [Fact]
     public async Task Registered_route_requires_viewer_cookie_and_checks_origin_after_login()
     {
         await using var host = new RelayHostFixture(settings: new Dictionary<string, string?>

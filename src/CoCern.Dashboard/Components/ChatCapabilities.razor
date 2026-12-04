@@ -1,0 +1,33 @@
+@if (Chats.Length > 0)
+{
+    <details>
+        <summary>@Title (@Chats.Length)</summary>
+        <table>
+            <thead><tr><th>Chat and PC</th><th>Direct wake route</th><th>Read inbox</th><th>Record decision</th><th>Use event wait</th></tr></thead>
+            <tbody>
+                @foreach (var chat in Chats)
+                {
+                    <tr>
+                        <th scope="row">@(string.IsNullOrWhiteSpace(chat.Label) ? chat.SessionId : chat.Label) · @chat.Provider · @DashboardFormat.Machine(chat)</th>
+                        <td>
+                            @(chat.IncarnationMismatch || chat.RouteFreshUntil is null ? "Unknown" : chat.RouteFreshUntil <= Now ? "Stale" : chat.Reachable ? "Reachable" : "Unconfirmed")
+                            @if (chat.RouteEvidenceSource is { } source) { <small>@source · @Time(chat.RouteObservedAt)</small> }
+                        </td>
+                        <td>@Activity(chat.LastInboxReadAt)</td>
+                        <td>@Activity(chat.LastDecisionCallAt)</td>
+                        <td>@Activity(chat.LastEventWaitAt)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public DashboardSession[] Chats { get; set; } = [];
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public DateTimeOffset Now { get; set; }
+
+    private static string Time(DateTimeOffset? value) => value?.ToLocalTime().ToString("g") ?? "time unknown";
+    private static string Activity(DateTimeOffset? at) => at is null ? "Unknown" : $"Observed · MCP call · {Time(at)}";
+}

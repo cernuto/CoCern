@@ -96,7 +96,7 @@ internal sealed class ToolRouter(Aggregates aggregates, ClaimComposer claims, Se
             RelayTools.ClaimAcquire or RelayTools.ClaimRenew or RelayTools.ClaimRelease => claims.ResourceClaimAsync(caller, tool, args, session),
             RelayTools.ActionBegin => claims.BeginActionAsync(caller, args, session),
             RelayTools.SendMessage => messages.SendMessageAsync(caller, args),
-            RelayTools.ChatDirectory => messages.DirectoryAsync(args),
+            RelayTools.ChatDirectory => messages.DirectoryAsync(args, cancellationToken),
             RelayTools.Peers => peers.RunAsync(caller, args, call.NativeParticipant, cancellationToken),
             RelayTools.ControlRequest when Text(args, "command") == "revoke_machine" => messages.RevokeMachineAsync(caller, args),
             RelayTools.Search => searches.SearchAsync(args, cancellationToken),

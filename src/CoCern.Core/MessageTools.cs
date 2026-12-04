@@ -12,7 +12,7 @@ namespace CoCern.Core;
 /// Reaching other chats and answering the hub: <c>send_message</c>, the directory of chats and PCs (<c>chat_directory</c>, and
 /// <c>control_request</c>'s <c>revoke_machine</c>), and <c>attention_respond</c>, a chat's answer to an attention offer.
 /// </summary>
-internal sealed class MessageTools(Aggregates aggregates, IMachineDirectory directory, AttentionOptions attention, CallTelemetry? telemetry, string? hubIncarnation = null)
+internal sealed class MessageTools(Aggregates aggregates, IMachineDirectory directory, AttentionOptions attention, CallTelemetry? telemetry, string? hubIncarnation = null, IRelayObservationSource? observations = null)
 {
     /// <summary>
     /// The directory first answers whether the caller may reach the repository, as a small read, and whether the session the guard just verified holds
@@ -62,7 +62,31 @@ internal sealed class MessageTools(Aggregates aggregates, IMachineDirectory dire
     }
 
     /// <summary>The chats on every PC, for the call's repository.</summary>
-    public Task<RelayReply> DirectoryAsync(JsonObject args) => directory.DirectoryAsync([Text(args, "repositoryId")], CancellationToken.None, hubIncarnation);
+    public async Task<RelayReply> DirectoryAsync(JsonObject args, CancellationToken cancellationToken = default)
+    {
+        var repository = Text(args, "repositoryId");
+        var listed = await directory.DirectoryAsync([repository], cancellationToken, hubIncarnation);
+        var target = Text(args, "targetSessionId");
+        if (!listed.Ok || target.Length == 0) return listed;
+        var directoryData = Aggregates.Parse(listed);
+        var entry = (directoryData["items"] as JsonArray)?.OfType<JsonObject>()
+            .FirstOrDefault(item => Text(item, "relaySessionId") == target && Text(item, "repositoryId") == repository);
+        if (entry is null) return Error(NotFound, new { directoryTruncated = IsTrue(directoryData, "truncated") });
+        var now = DateTimeOffset.UtcNow;
+        var evidence = observations is null ? null : await observations.ReadObservationAsync(now, hubIncarnation ?? "", cancellationToken);
+        var chat = evidence?.Sessions.FirstOrDefault(s => s.RepositoryId == repository && s.SessionId == target);
+        static object History(DateTimeOffset? at) => new { status = at.HasValue ? "observed" : "unknown", source = at.HasValue ? "successful foreground MCP call" : null, observedAt = at };
+        return Ok(new
+        {
+            chat = entry, checkedAt = now,
+            capabilities = new
+            {
+                directWake = new { status = IsTrue(entry, "reachable") ? "reachable" : "unconfirmed",
+                    source = chat?.RouteEvidenceSource, observedAt = chat?.RouteObservedAt, freshUntil = chat?.RouteFreshUntil },
+                readInbox = History(chat?.LastInboxReadAt), recordDecision = History(chat?.LastDecisionCallAt), eventWait = History(chat?.LastEventWaitAt)
+            }
+        });
+    }
 
     /// <summary>Revoking a machine is a discovery concern, not a control-aggregate one: it needs the machine ID and is refused for non-administrators by the discovery grain.</summary>
     public Task<RelayReply> RevokeMachineAsync(RelayCaller caller, JsonObject args) =>

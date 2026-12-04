@@ -1,0 +1,10 @@
+<dl class="standing-facts">
+    <div><dt>Instruction</dt><dd>@Replacement.Id</dd></div>
+    <div><dt>Previous wording</dt><dd>@Replacement.PreviousText</dd></div>
+    <div><dt>Replacement wording</dt><dd>@Replacement.NewText</dd></div>
+    <div><dt>Reason</dt><dd>@Replacement.Reason</dd></div>
+</dl>
+
+@code {
+    [Parameter, EditorRequired] public DashboardLineReplacement Replacement { get; set; } = default!;
+}

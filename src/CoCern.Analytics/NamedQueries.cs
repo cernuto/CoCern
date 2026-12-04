@@ -216,6 +216,34 @@ public static class NamedQueries
                    coalesce(c.cur_n, 0) AS cur_n, coalesce(c.prev_n, 0) AS prev_n
             FROM active a LEFT JOIN counts c USING (board_id) LEFT JOIN examples x USING (board_id) ORDER BY a.board_id
             """,
+        [AnalyticsQueryNames.PickupContext] = """
+            WITH observed AS (
+                SELECT id, at_ticks, session_id, target, board_id, code, reply_bytes
+                FROM activity WHERE kind = 'pickup_context' AND repository_id = $repository
+                  AND at_ticks >= $prev - 12000000000 AND at_ticks < $now),
+            pickups AS (
+                SELECT session_id, target, board_id, code AS generation, min(at_ticks) AS claimed_at
+                FROM observed WHERE starts_with(code, 'pickup:') GROUP BY ALL),
+            attributed AS (
+                SELECT p.session_id, p.target, p.generation, p.claimed_at, d.code, d.reply_bytes
+                FROM observed d JOIN pickups p ON d.session_id = p.session_id
+                  AND d.at_ticks BETWEEN p.claimed_at - 6000000000 AND p.claimed_at + 6000000000
+                  AND (d.target = p.target OR (ends_with(d.target, '/') AND (d.board_id = p.board_id OR d.code = 'Retained context')))
+                WHERE NOT starts_with(d.code, 'pickup:')
+                QUALIFY count(*) OVER (PARTITION BY d.id) = 1),
+            measured AS (
+                SELECT session_id, target, generation, claimed_at, code, sum(reply_bytes) / 4.0 AS estimated
+                FROM attributed WHERE claimed_at >= $prev GROUP BY ALL),
+            categories AS (SELECT unnest(['Standing instructions', 'Task brief', 'Retained context']) AS code)
+            SELECT c.code AS key, avg(m.estimated) FILTER (WHERE claimed_at >= $from) AS cur,
+                   avg(m.estimated) FILTER (WHERE claimed_at < $from) AS prev,
+                   count(m.generation) FILTER (WHERE claimed_at >= $from) AS cur_n,
+                   count(m.generation) FILTER (WHERE claimed_at < $from) AS prev_n
+            FROM categories c LEFT JOIN measured m USING (code) GROUP BY c.code
+            UNION ALL
+            SELECT 'Observed pickups', NULL, NULL, count(*) FILTER (WHERE claimed_at >= $from),
+                   count(*) FILTER (WHERE claimed_at >= $prev AND claimed_at < $from) FROM pickups
+            """,
         [NoisiestTools] = $"""
             SELECT tool || ' [' || CASE WHEN background_call THEN 'background' WHEN NOT background_call THEN 'model-facing' ELSE 'unknown' END || ']' AS key,
                    sum(reply_bytes) FILTER (WHERE at_ticks >= $from) AS cur, sum(reply_bytes) FILTER (WHERE at_ticks < $from) AS prev,

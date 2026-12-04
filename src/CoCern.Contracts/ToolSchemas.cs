@@ -21,10 +21,11 @@ internal static class ToolSchemas
             RelayTools.SessionContextSearch => ["contextId", "query", "limit"],
             RelayTools.EventWait => ["kind", "taskId", "resourceId", "generation", "peerSessionId", "replyTo", "expiresAt", "boardId"],
             RelayTools.Peers => ["name", "ref"],
+            RelayTools.ChatDirectory => ["targetSessionId"],
             RelayTools.SessionOpen => ["machineId", "label"],
             RelayTools.SessionBind => ["binding", "label", "machineId"],
             RelayTools.SessionLabelSet => ["label"],
-            RelayTools.TaskGet => ["boardId", "taskId", "section", "sinceRevision", "snapshotRevision", "cursor", "limit", "openOnly", "includeDetails", "snapshotTag"],
+            RelayTools.TaskGet => ["boardId", "taskId", "section", "draft", "sinceRevision", "snapshotRevision", "cursor", "limit", "openOnly", "includeDetails", "snapshotTag"],
             RelayTools.WorkerList => ["includeStale", "cursor", "limit", "snapshotTag"],
             RelayTools.TaskUpdate => ["taskId", "expectedVersion", "workflow", "handoff", "includeNextWork", "usage", "attention", "presentStanding"],
             RelayTools.TaskClaim => ["attention", "presentStanding"],
@@ -71,6 +72,7 @@ internal static class ToolSchemas
         // forwarding budget (20,034). The hub still accepts usage on action_report, and InputSchema lists it there in full.
         if (properties.ContainsKey("usage")) properties["usage"] = new { type = "object", description = "Optional {inputTokens,outputTokens}." };
         if (tool.Name == RelayTools.TaskUpdate) properties["handoff"] = new { type = "object" };
+        if (tool.Name is RelayTools.TaskGet or RelayTools.TaskUpdate) properties["nativeGoal"] = new { type = "object" };
         // Search is advertised by shape, without status or limit (default 3 hits); InputSchema gives them and the length and kind limits.
         if (tool.Name == RelayTools.Search)
         {
@@ -235,6 +237,9 @@ internal static class ToolSchemas
                 properties["statusTag"] = new { type = "string", maxLength = 64, description = "Opt in with an empty string; echo the returned tag for freshly authorized unchanged status. Missing tags mean full reads." };
                 properties["managerHistoryBefore"] = new { type = "integer", minimum = 0, description = "Administrator-only: read manager selections older than this generation." };
                 properties["managerHistoryOnly"] = new { type = "boolean", description = "Reserve this read for the visible manager summary and administrator history, omitting cancellation requests. Administrators also get the action log. Use when ordinary status omits manager or manager.historyReadRequired is true. Retain the incoming cursor for history continuation." }; break;
+            case RelayTools.ChatDirectory:
+                properties["targetSessionId"] = new { type = "string", maxLength = RelayLimits.MaxIdentifierLength, description = "Optional chat in this repository. Show its capability evidence." };
+                break;
             case RelayTools.WorkerList:
                 properties["includeStale"] = new { type = "boolean", description = "Full directory rows, including stale entries and bindings." };
                 properties["snapshotTag"] = new { type = "string", maxLength = 64, description = "Echo with a compact list continuation; restart on ListRestartRequired." }; break;
@@ -250,8 +255,10 @@ internal static class ToolSchemas
                 return properties.Where(field => field.Key is "repositoryId" or "sessionId" or "sessionToken" or "requestId" or "label")
                     .ToDictionary(field => field.Key, field => field.Value);
             case RelayTools.TaskGet:
+                Object("nativeGoal", "Optional current native goal observation {objective,observedAt} on section resume.");
+                Object("draft", "Optional read-only assignment preview {goal,target?,acceptance?}. Omit taskId, section and paging. Returns one suggested clarification or null.");
                 properties["taskId"] = new { type = "string", maxLength = RelayLimits.MaxIdentifierLength, description = "Omit for a bounded board list or delta." };
-                properties["section"] = new { type = "string", @enum = new[] { "brief", "reviewBrief", "facts", "messages", "reports", "actions", "attemptHistory", "workflow", "standing", "handoff" }, description = "For independent review start with reviewBrief (target and criteria). Otherwise use brief first. standing needs no taskId." };
+                properties["section"] = new { type = "string", @enum = new[] { "brief", "resume", "reviewBrief", "reviewHistory", "reviewPacket", "facts", "messages", "reports", "actions", "attemptHistory", "workflow", "standing", "handoff" }, description = "On resume compare nativeGoal with the board goal. For independent review start with reviewBrief. reviewHistory pages pinned revisions and later findings. reviewPacket takes a packet ID in factKey. Otherwise use brief first. standing needs no taskId." };
                 Integer("sinceRevision", "Board delta checkpoint; omit taskId. Save snapshotRevision only after all pages.");
                 Integer("snapshotRevision", "Pinned revision from the first delta page; a concurrent change returns DeltaRestartRequired.");
                 properties["cursor"] = new { type = "integer", minimum = 0, description = "Continuation from a bounded list; keep the same sinceRevision and snapshotRevision." };
@@ -262,6 +269,8 @@ internal static class ToolSchemas
             case RelayTools.TaskUpdate:
                 properties["parentTaskId"] = new { type = new[] { "string", "null" }, description = "Delegating task on this board; null clears the link." };
                 Object("patch", "Shared task facts; cannot overwrite coordination ownership/version internals.");
+                Object("nativeGoal", "Optional live claim owner's observation {objective,observedAt} of its active native goal. Evidence only.");
+                Object("reviewFinding", "Finding on an earlier review of this task: stable id, packetId from reviewHistory, description, presence (present, absent, uncertain) and evidence reference or reason for uncertainty. Repeated identical findings are retained once.");
                 Object("handoff", "Standalone update. Owner publishes {recipientSessionId?,nextStep,checkout,contextRef?}. Recipient confirms {confirmRevision,checkout}; the next claim holder may confirm an undirected checkpoint. Checkout: machine,location,commit,observedAt, optional branch,sharedRef,aheadOfSharedRef,dirty,localOnly. contextRef is an exact repository retained-entry part URI. Read task_get section handoff.");
                 properties["notes"] = new { description = "Bounded authored task notes, at most 16 KiB with task patch." };
                 Text("message", "Task conversation message committed with this milestone."); Array("actionReports", "Reported action results committed atomically with this milestone.");
@@ -285,7 +294,7 @@ internal static class ToolSchemas
                 Text("inputFingerprint", "Stable identity of this action's intended inputs."); Text("triggerId", "Optional delivery trigger consumed by this action."); Integer("attempt", "Explicit next attempt number after a resolved prior attempt.");
                 properties["requiresRestoration"] = new { type = "boolean" }; properties["explicitRetry"] = new { type = "boolean" }; break;
             case RelayTools.ActionReport:
-                Object("review", "Source review: full commit SHA, branch, conclusion and optional positive pullRequest number. The reporting session identifies the reviewer.");
+                Object("review", "Source review: full commit SHA, branch, conclusion, optional full baseCommit for the exact diff, and optional positive pullRequest number. The reporting session identifies the reviewer.");
                 properties["attempt"] = new { type = "integer", minimum = 1, description = "Required attempt returned by action_begin; do not infer a new attempt or replay the action." };
                 properties["outcome"] = new { type = "string", @enum = ActionOutcomes.All.ToArray(), description = "Required for an ordinary report; authorized recover:true or restoration:accepted may omit it." };
                 properties["restoration"] = new { type = "string", @enum = Restorations.Reported.ToArray() };
@@ -426,7 +435,7 @@ internal static class ToolSchemas
 
     private static object? CompactStanding(string field) => field switch
     {
-        "line" => new { type = "object", description = "{id?,text}" },
+        "line" => new { type = "object", description = "{id?,text}; to replace a named active line use {replacesId,text,reason}." },
         "grant" => new { type = "object", description = "{id?,scope,targets,expiresAt}" },
         "lines" => new { type = "array", description = "[{id,text}]" },
         "grants" => new { type = "array", description = "[{id,scope,targets,expiresAt}]" },
@@ -439,17 +448,20 @@ internal static class ToolSchemas
     private static object StandingIds(string description) =>
         new { type = "array", items = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxStandingIdLength }, maxItems = RelayLimits.MaxStandingLines + RelayLimits.MaxStandingGrants + RelayLimits.MaxStandingProposals, description };
 
-    private static object LineSchema(bool idRequired) => new
+    private static object LineSchema(bool idRequired)
     {
-        type = "object",
-        properties = new
+        var properties = new Dictionary<string, object>
         {
-            id = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxStandingIdLength, description = idRequired ? "Line ID." : "Optional line ID; an existing ID proposes an edit." },
-            text = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxStandingLineLength, description = "A settled convention, such as a rule every chat on this board follows." }
-        },
-        required = idRequired ? new[] { "id", "text" } : ["text"],
-        description = "A standing line: a convention, never a permission."
-    };
+            ["id"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxStandingIdLength, description = idRequired ? "Line ID." : "Optional line ID; an existing ID proposes an edit." },
+            ["text"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxStandingLineLength, description = "A settled convention." }
+        };
+        if (!idRequired)
+        {
+            properties["replacesId"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxStandingIdLength, description = "Active line to replace atomically on approval. Pair with reason." };
+            properties["reason"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxStandingLineLength, description = "Why the named instruction needs replacement." };
+        }
+        return new { type = "object", properties, required = idRequired ? new[] { "id", "text" } : ["text"], description = "A standing convention." };
+    }
 
     private static object GrantSchema(bool idRequired) => new
     {
@@ -543,6 +555,7 @@ internal static class ToolSchemas
                 targetSessionId = OptionalText(256, "Optional intended worker session ID; never its private token."),
                 reviewAuthorClient = new { type = new[] { "string", "null" }, @enum = new string?[] { "claude", "codex", null }, description = "For an independent review, the code author's client. A different verified client and a fresh reviewer are required." },
                 reviewCommit = new { type = "string", pattern = "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", description = "Full Git revision for this review round." },
+                reviewBaseCommit = new { type = "string", pattern = "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", description = "Base commit compared to reviewCommit, preserved on completion." },
                 priority = new { type = new[] { "integer", "null" }, minimum = -1000, maximum = 1000, description = "Higher is offered first." },
                 recheckEvidenceRef = OptionalText(2048, "Nonempty reference required when explicitly changing blocked to ready."),
                 dependsOn = Identifiers(RelayLimits.MaxDependencies, "Task IDs on this board that must be completed before this task is offered.")

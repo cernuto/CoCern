@@ -36,6 +36,9 @@ public static class BoardReadModels
         return board with { Orders = ProjectOrders(orders ?? "{}", out var log), OrderLog = log };
     }
 
+    private static DashboardLineReplacement LineReplacement(JsonElement value) =>
+        new(Text(value, "id"), Text(value, "previousText"), Text(value, "newText"), Text(value, "reason"));
+
     private static DashboardStanding ProjectStanding(string key, string json)
     {
         var (repositoryId, boardId) = BoardAddress(key);
@@ -59,6 +62,7 @@ public static class BoardReadModels
             var item = line.ValueKind == JsonValueKind.Object ? line : grant;
             // Approving a proposal writes the line or grant under its own ID, or under the proposal's when it names none.
             var id = Text(item, StandingLine.IdKey) is { Length: > 0 } named ? named : Text(proposal, StandingProposal.IdKey);
+            var replacement = Property(proposal, StandingProposal.ReplacementKey);
             return new DashboardStandingProposal
             {
                 Id = Text(proposal, StandingProposal.IdKey), Kind = line.ValueKind == JsonValueKind.Object ? "line" : "grant",
@@ -67,6 +71,9 @@ public static class BoardReadModels
                     : $"{Text(grant, StandingGrant.ScopeKey)}: {string.Join(", ", Strings(Property(grant, StandingGrant.TargetsKey)))} until {Text(grant, StandingGrant.ExpiresAtKey)}",
                 ProposedBy = Text(proposal, StandingProposal.ProposedByKey), ProposedAt = Date(proposal, StandingProposal.ProposedAtKey),
                 Replaces = line.ValueKind == JsonValueKind.Object ? lines.Any(x => x.Id == id) : grants.Any(x => x.Id == id),
+                Replacement = replacement.ValueKind == JsonValueKind.Object ? LineReplacement(replacement) : null,
+                ReplacementStale = replacement.ValueKind == JsonValueKind.Object && !lines.Any(x =>
+                    x.Id == id && x.Text == Text(replacement, "previousText") && x.ApprovedAt == Date(replacement, "approvedAt")),
                 SessionId = Text(proposal, StandingProposal.SessionIdKey), ExpiresAt = line.ValueKind == JsonValueKind.Object ? null : Date(grant, StandingGrant.ExpiresAtKey),
                 PresentedBy = Text(proposal, StandingProposal.PresentedByKey), PresentedAt = Date(proposal, StandingProposal.PresentedAtKey)
             };
@@ -75,7 +82,9 @@ public static class BoardReadModels
             ? changes.EnumerateArray().Reverse().Take(RelayLimits.StandingHistoryEntries).Select(change => new DashboardStandingChange
             {
                 Revision = Long(Property(change, StandingChange.RevisionKey)), By = Text(change, StandingChange.ByKey), At = Date(change, StandingChange.AtKey),
-                Changes = Strings(Property(change, StandingChange.ChangesKey)), Decision = DecisionEvidence(change)
+                Changes = Strings(Property(change, StandingChange.ChangesKey)), Decision = DecisionEvidence(change),
+                Replacements = Property(change, StandingChange.ReplacementsKey) is { ValueKind: JsonValueKind.Array } replacements
+                    ? replacements.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(LineReplacement).ToArray() : []
             }).ToArray()
             : [];
         return new()

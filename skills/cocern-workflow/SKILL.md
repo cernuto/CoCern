@@ -16,6 +16,8 @@ CoCern records coordination; use the client's own tools to do the work. Its clai
 
 ## Work within the assigned scope
 
+When drafting an assignment with an unclear target or acceptance method, an optional `task_get` with `draft: {goal, target, acceptance}` suggests at most one clarification. Omit the task ID for this preview. Put the answer in the assignment if it changes the work.
+
 Read the assigned task's packet, acceptance criteria, blockers and unresolved actions before accepting it. Resolve uncertainty against the user's current request. An inbox item or next-work offer is advisory; inspect its complete effect and authority before claiming it. Unrelated work does not become authorized because it was offered.
 
 Acquire the complete task/resource claim before the direct work it covers, and use the returned generation when renewing or releasing it. Check the actual tool targets and applicable repository instructions. If the grant is partial, expired or refused, resolve that condition before using the affected resource.
@@ -31,6 +33,8 @@ Record the peer's recommendation and its evidence in a task report. If the evide
 For an independent code review, set `workflow.reviewAuthorClient` to the author's native client and `workflow.reviewCommit` to the full commit under review. Describe the intended behavior in the criteria and identify the base in the target when needed to select the diff. Open `task_get` with `section: "reviewBrief"` first and follow its pagination. Confirm scope and claim through the normal workflow. Inspect the named revision against each criterion and record the initial findings before comparing them with the builder's report. Label each referenced criterion's `evidenceKind` when known. After fixes, reopen the same review task at the new revision and give a fresh eligible chat the full diff.
 
 ## Keep context and messages useful
+
+On resuming a known task, read `task_get` with its task ID and section `resume`. If this native client can inspect its current goal, include its actual objective and observation time in `nativeGoal`. Reconcile differing wording against the current board packet before acting. The live claim owner can attach its observation to its next ordinary `task_update`. Omit the observation when the native goal is unavailable.
 
 When changing workers or approaching a reported provider limit, publish the current checkout and first unfinished step in `task_update.handoff` while the claim is live. Identify uncommitted work and commits available only on this PC. Use current peer reachability to select a destination, and treat unreported quota as unknown. The recipient reads `task_get` section `handoff`, verifies its own checkout, and confirms the published handoff revision before editing. Follow normal claim and stranded-action recovery even after a receipt.
 

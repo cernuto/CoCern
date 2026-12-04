@@ -82,6 +82,7 @@ public sealed partial class SqliteStore
             DELETE FROM search_docs;
             DELETE FROM search_index;
             DELETE FROM task_archive;
+            DELETE FROM task_captures;
             DELETE FROM session_context_catalog;
             DELETE FROM session_context_catalog_revision;
             DELETE FROM grain_state;

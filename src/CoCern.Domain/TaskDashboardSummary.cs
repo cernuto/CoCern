@@ -32,7 +32,8 @@ internal static class TaskDashboardSummary
             !commit.All(char.IsAsciiHexDigit) || String(review["conclusion"]) is not { Length: > 0 and <= 1024 } conclusion ||
             string.IsNullOrWhiteSpace(conclusion) || String(review["branch"]) is not { Length: > 0 and <= 256 } branch ||
             branch.Any(char.IsControl)) return false;
-        return review["pullRequest"] is null || review["pullRequest"] is JsonValue pr && pr.TryGetValue<int>(out var number) && number > 0;
+        return (review["baseCommit"] is null || TaskReviewHistory.IsCommit(review["baseCommit"]))
+            && (review["pullRequest"] is null || review["pullRequest"] is JsonValue pr && pr.TryGetValue<int>(out var number) && number > 0);
     }
 
     private static string? ParentOf(BoardState board, BoardTask task)
@@ -104,6 +105,8 @@ internal static class TaskDashboardSummary
 
     internal static IEnumerable<JsonNode> Evidence(BoardTask task)
     {
+        if (TaskGoalObservation.Current(task) is { } snapshot)
+            yield return new JsonObject { ["goalComparison"] = TaskGoalObservation.Compare(task, snapshot) };
         foreach (var item in TaskHandoff.Evidence(task)) yield return item;
         foreach (var criterion in task.Workflow?.CriterionList?.OfType<JsonObject>() ?? [])
             yield return new JsonObject { ["criterion"] = criterion.DeepClone() };

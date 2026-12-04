@@ -136,7 +136,7 @@ public sealed partial class SqliteStore : IDueWorkSource, IDisposable, IAsyncDis
             );
             CREATE INDEX IF NOT EXISTS ix_due_work_due ON due_work(due_ticks, state_name, grain_type, grain_key, work_id);
             CREATE TABLE IF NOT EXISTS hub_metadata (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-            """ + ActivitySchema + SearchSchema + ArchiveSchema + SessionContextSchema + """
+            """ + ActivitySchema + SearchSchema + ArchiveSchema + CaptureSchema + SessionContextSchema + """
             CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
                 state_name UNINDEXED, grain_key UNINDEXED, doc_id UNINDEXED,
                 kind UNINDEXED, repository_id UNINDEXED, owner_session UNINDEXED,

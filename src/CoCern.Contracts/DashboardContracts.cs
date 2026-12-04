@@ -250,6 +250,8 @@ public sealed record DashboardStandingProposal
     public string ProposedBy { get; init; } = "";
     public DateTimeOffset? ProposedAt { get; init; }
     public bool Replaces { get; init; }
+    public DashboardLineReplacement? Replacement { get; init; }
+    public bool ReplacementStale { get; init; }
     /// <summary>The session that proposed it; empty for the hub's own.</summary>
     public string SessionId { get; init; } = "";
     /// <summary>A proposed grant's own expiry; null for a line.</summary>
@@ -263,6 +265,7 @@ public sealed record DashboardStandingChange
     public string By { get; init; } = "";
     public DateTimeOffset? At { get; init; }
     public string[] Changes { get; init; } = [];
+    public DashboardLineReplacement[] Replacements { get; init; } = [];
 }
 
 /// <summary>Exact deliberately recorded answer, distinct from a pending question or a current permission.</summary>
@@ -337,6 +340,11 @@ public sealed record DashboardSession
     public DateTimeOffset? FirstMcpCallAt { get; init; }
     /// <summary>Expiry of the direct chat route's node announcement, independent of IDE binding freshness.</summary>
     public DateTimeOffset? RouteFreshUntil { get; init; }
+    public DateTimeOffset? RouteObservedAt { get; init; }
+    public string? RouteEvidenceSource { get; init; }
+    public DateTimeOffset? LastInboxReadAt { get; init; }
+    public DateTimeOffset? LastDecisionCallAt { get; init; }
+    public DateTimeOffset? LastEventWaitAt { get; init; }
 }
 
 /// <summary>Bounded, retained successful direct-message call metadata. Does not contain message bodies or task-thread messages.</summary>
