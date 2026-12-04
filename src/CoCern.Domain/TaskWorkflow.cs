@@ -107,6 +107,14 @@ internal static class TaskWorkflow
             var commit = Text(workflow, WorkflowRecord.ReviewCommitKey);
             if (commit.Length is not (40 or 64) || !commit.All(char.IsAsciiHexDigit)) return InvalidWorkflow;
         }
+        // A pinned review stays a review, so its completion keeps the claim check and its history packet. Its commit and base hold
+        // for the round; only reopening a completed round pins new ones.
+        if (prior is not null && Text(prior.Json, WorkflowRecord.ReviewCommitKey) is { Length: > 0 } pinned)
+        {
+            if (Text(workflow, WorkflowRecord.ReviewCommitKey) is not { Length: > 0 } commit) return InvalidWorkflow;
+            if (prior.State != WorkflowStates.Completed && (!commit.Equals(pinned, StringComparison.OrdinalIgnoreCase)
+                || !Text(workflow, "reviewBaseCommit").Equals(Text(prior.Json, "reviewBaseCommit"), StringComparison.OrdinalIgnoreCase))) return InvalidWorkflow;
+        }
         if (!Identifiers(workflow, WorkflowRecord.DependsOnKey, RelayLimits.MaxDependencies) || !Identifiers(packet, WorkflowPacket.ResourcesKey, RelayLimits.MaxClaimResources)) return InvalidWorkflow;
         if (criteria.Count is < 1 or > MaxCriteria || blockers.Count > MaxBlockers
             || workflow[WorkflowRecord.TargetSessionIdKey] is not null && !Value(workflow, WorkflowRecord.TargetSessionIdKey, 256)) return InvalidWorkflow;
