@@ -25,11 +25,11 @@ internal static class ToolSchemas
             RelayTools.SessionOpen => ["machineId", "label"],
             RelayTools.SessionBind => ["binding", "label", "machineId"],
             RelayTools.SessionLabelSet => ["label"],
-            RelayTools.TaskGet => ["boardId", "taskId", "section", "draft", "sinceRevision", "snapshotRevision", "cursor", "limit", "openOnly", "includeDetails", "snapshotTag"],
+            RelayTools.TaskGet => ["boardId", "taskId", "section", "draft", "factKey", "nativeGoal", "sinceRevision", "snapshotRevision", "cursor", "limit", "openOnly", "includeDetails", "snapshotTag"],
             RelayTools.WorkerList => ["includeStale", "cursor", "limit", "snapshotTag"],
-            RelayTools.TaskUpdate => ["taskId", "expectedVersion", "workflow", "handoff", "includeNextWork", "usage", "attention", "presentStanding"],
+            RelayTools.TaskUpdate => ["taskId", "expectedVersion", "workflow", "handoff", "nativeGoal", "reviewFinding", "actionReports", "includeNextWork", "usage", "attention", "presentStanding"],
             RelayTools.TaskClaim => ["attention", "presentStanding"],
-            RelayTools.ActionReport => ["outcome", "attention", "presentStanding"],
+            RelayTools.ActionReport => ["outcome", "review", "attention", "presentStanding"],
             RelayTools.SendMessage => ["text", "recipientSessionId", "taskId", "replyTo", "ackMessageIds", "supersede", "wake"],
             RelayTools.CheckInbox => ["cursor", "limit", "presentStanding"],
             RelayTools.GetStatus => ["managerHistoryBefore", "managerHistoryOnly", "statusTag", "attentionDetail"],
@@ -71,8 +71,8 @@ internal static class ToolSchemas
         // Only the milestone call advertises a compact usage entry: adding it to action_report too would exceed the 20,000-character
         // forwarding budget (20,034). The hub still accepts usage on action_report, and InputSchema lists it there in full.
         if (properties.ContainsKey("usage")) properties["usage"] = new { type = "object", description = "Optional {inputTokens,outputTokens}." };
-        if (tool.Name == RelayTools.TaskUpdate) properties["handoff"] = new { type = "object" };
-        if (tool.Name is RelayTools.TaskGet or RelayTools.TaskUpdate) properties["nativeGoal"] = new { type = "object" };
+        if (tool.Name == RelayTools.TaskUpdate)
+            properties["handoff"] = new { type = "object", description = "Standalone. Owner: {nextStep,checkout,recipientSessionId?}. Recipient: {confirmRevision,checkout}. See cocern://workflow." };
         // Search is advertised by shape, without status or limit (default 3 hits); InputSchema gives them and the length and kind limits.
         if (tool.Name == RelayTools.Search)
         {
@@ -265,7 +265,7 @@ internal static class ToolSchemas
                 properties["openOnly"] = new { type = "boolean", description = "Board list only: omit safely completed tasks. Omit this field with taskId, section or sinceRevision, even when false." };
                 properties["includeDetails"] = new { type = "boolean", description = "Board list only: return full summaries. Omit this field with taskId, section or sinceRevision, even when false." };
                 properties["snapshotTag"] = new { type = "string", maxLength = 64, description = "Board-list continuation only; omit with taskId, section or sinceRevision. Restart on ListRestartRequired." };
-                Text("factKey", "Optional selected task fact key."); break;
+                Text("factKey", "Fact key for section facts, or the packet ID from reviewHistory for section reviewPacket."); break;
             case RelayTools.TaskUpdate:
                 properties["parentTaskId"] = new { type = new[] { "string", "null" }, description = "Delegating task on this board; null clears the link." };
                 Object("patch", "Shared task facts; cannot overwrite coordination ownership/version internals.");
@@ -273,7 +273,7 @@ internal static class ToolSchemas
                 Object("reviewFinding", "Finding on an earlier review of this task: stable id, packetId from reviewHistory, description, presence (present, absent, uncertain) and evidence reference or reason for uncertainty. Repeated identical findings are retained once.");
                 Object("handoff", "Standalone update. Owner publishes {recipientSessionId?,nextStep,checkout,contextRef?}. Recipient confirms {confirmRevision,checkout}; the next claim holder may confirm an undirected checkpoint. Checkout: machine,location,commit,observedAt, optional branch,sharedRef,aheadOfSharedRef,dirty,localOnly. contextRef is an exact repository retained-entry part URI. Read task_get section handoff.");
                 properties["notes"] = new { description = "Bounded authored task notes, at most 16 KiB with task patch." };
-                Text("message", "Task conversation message committed with this milestone."); Array("actionReports", "Reported action results committed atomically with this milestone.");
+                Text("message", "Task conversation message committed with this milestone."); Array("actionReports", "Action reports committed with the milestone. A source review uses the same review object as action_report.");
                 properties["workflow"] = WorkflowSchema();
                 properties["includeNextWork"] = new { type = "boolean", description = "Also return an advisory nextWork offer; it acquires no claim and authorizes no execution." };
                 properties["usage"] = UsageSchema();
