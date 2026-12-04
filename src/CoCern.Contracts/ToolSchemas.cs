@@ -553,7 +553,7 @@ internal static class ToolSchemas
                     }
                 },
                 targetSessionId = OptionalText(256, "Optional intended worker session ID; never its private token."),
-                reviewAuthorClient = new { type = new[] { "string", "null" }, @enum = new string?[] { "claude", "codex", null }, description = "For an independent review, the code author's client. A different verified client and a fresh reviewer are required." },
+                reviewAuthorClient = new { type = new[] { "string", "null" }, @enum = new string?[] { "claude", "codex", null }, description = "Optional: the code author's client, recorded as information. Any session may review." },
                 reviewCommit = new { type = "string", pattern = "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", description = "Full Git revision for this review round." },
                 reviewBaseCommit = new { type = "string", pattern = "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", description = "Base commit compared to reviewCommit, preserved on completion." },
                 priority = new { type = new[] { "integer", "null" }, minimum = -1000, maximum = 1000, description = "Higher is offered first." },

@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -43,7 +42,6 @@ internal static class TaskWorkflow
     {
         if (!AllowsExecution(task, session)) return NotReady(task);
         if (task.Workflow is not { } workflow) return null;
-        if (!ReviewEligible(task, workflow, session, participant)) return Error(WorkflowNotReady, new { reason = "independent reviewer required" }, task.Version);
         if (UnfinishedDependencies(board, workflow) is { Length: > 0 } unfinished) return Error(DependenciesIncomplete, new { dependsOn = unfinished }, task.Version);
         if (GoalAuthority.Problem(board, workflow, participant, session, now) is { } goalProblem) return Error(GrantInvalid, new { authorityRef = workflow.Packet?.AuthorityRef, reason = goalProblem }, task.Version);
         return GrantRefusal(board, workflow, now) is { } refusal ? refusal with { Version = task.Version } : null;
@@ -254,8 +252,6 @@ internal static class TaskWorkflow
         if (task.Workflow is not { } workflow) return "has no workflow";
         if (workflow.Blockers.Any(blocker => blocker.Kind == AttentionWeights.ProviderRejection)) return "has a provider_rejection blocker";
         if (workflow.State != "ready") return "is " + workflow.State;
-        if (workflow.ReviewAuthorClient.Length > 0 && (!TargetsSession(workflow, session)
-            || !deferGoal && !ReviewEligible(task, workflow, session, participant))) return "requires a different reviewer";
         if (Validate(workflow.Json, null, TaskActions.HasUnresolved(task)) is not null) return "has an invalid workflow";
         if (TaskActions.HasUnresolved(task)) return "has an unresolved action";
         if (task.Owner is { Length: > 0 } owner && owner != session && task.LeaseUntil > now) return "is claimed by another session";
@@ -265,21 +261,12 @@ internal static class TaskWorkflow
         return null;
     }
 
-    internal static bool ReviewEligible(BoardTask task, WorkflowRecord workflow, string session, VerifiedNativeParticipant? participant) =>
-        workflow.ReviewAuthorClient.Length == 0 || participant is { Client: "codex" or "claude" }
-        && participant.SessionId == session && participant.Client != workflow.ReviewAuthorClient
-        && Text(task.Json, BoardTask.LastReviewChatKey) != ReviewChatKey(task, participant);
-
-    internal static string ReviewChatKey(BoardTask task, VerifiedNativeParticipant reviewer) =>
-        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[] { reviewer.RepositoryId, task.TaskId, reviewer.ParticipantId })));
-
     private static bool IsOfferable(BoardState board, BoardTask task, string session, DateTimeOffset now, VerifiedNativeParticipant? participant) =>
         task.Workflow is { } workflow
         && workflow.State == "ready"
         && Validate(workflow.Json, null, TaskActions.HasUnresolved(task)) is null
         && !TaskActions.HasUnresolved(task)
         && TargetsSession(workflow, session)
-        && ReviewEligible(task, workflow, session, participant)
         && (task.Owner.Length == 0 || task.Owner == session || task.LeaseUntil <= now)
         && DependenciesDone(board, workflow)
         && StandingPreferences.GrantProblem(board, workflow, now) is null

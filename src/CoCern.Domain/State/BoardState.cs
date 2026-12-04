@@ -132,7 +132,6 @@ public sealed class BoardTask(JsonObject json)
     public const string UpdatedAtKey = "updatedAt";
     public const string UpdatedByKey = "updatedBy";
     public const string LastReviewerSessionKey = "lastReviewerSessionId";
-    public const string LastReviewChatKey = "lastReviewChat";
     /// <summary>When the hub saw this task take a <c>human_decision</c> blocker; <see cref="UpdatedAtKey"/> resets on any evidence update, so it cannot say.</summary>
     public const string HumanSinceKey = "humanSince";
     public const string LastResumedAtKey = "lastResumedAt";
@@ -155,7 +154,7 @@ public sealed class BoardTask(JsonObject json)
         (HumanAnswerDeliveriesKey, StateShape.Map(StateShape.Object(("messageId", null), ("recipient", null), ("author", null), ("retargeted", null), ("failure", null)))),
         (ReportsKey, TaskReport.Shape), (MessagesKey, TaskMessage.Shape), (FactsKey, StateShape.Any), (CompletedAtKey, null), (UpdatedAtKey, null), (UpdatedByKey, null),
         (HumanSinceKey, null), (HoldSinceKey, null), (LastResumedAtKey, null), (ArchivedAtKey, null), ("goalAuthorityRef", null), ("parentTaskId", null),
-        (LastReviewerSessionKey, null), (LastReviewChatKey, null), ("handoff", StateShape.Any),
+        (LastReviewerSessionKey, null), ("handoff", StateShape.Any),
         (TaskGoalObservation.Key, StateShape.Object(("sessionId", null), ("claimGeneration", null), ("objective", null), ("observedAt", null))),
         (TaskReviewHistory.Packets, StateShape.Any), (TaskReviewHistory.Findings, StateShape.Any));
 
