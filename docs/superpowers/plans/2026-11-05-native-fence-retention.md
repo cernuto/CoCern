@@ -2,6 +2,8 @@
 
 Status: design note, source only. Native activation stays off regardless of this work.
 
+Update 2026-12-04: a full folder now deletes fence-shaped private files older than 7 days (`NativeJoin.SweepExpiredFences`) before refusing, so "nothing is ever removed" below no longer holds for aged fences. The retirement design here still applies to reclaiming fences sooner.
+
 ## The problem
 
 Each native mutation reserves one file in the binding's `calls-<key>` folder (`NativeJoin.MutationFence`). The folder refuses at 4096 files and nothing is ever removed. `EditClaimLifecycle.RenewAsync` spends a new invocation, `<grant request>-renew-<sequence>`, about once a minute for each dirty file. Continuous renewal alone runs out in about 68 hours for one file, 64 minutes for 64 and 32 minutes for 128. Running out refuses safely, but it stops renewals and edits for the rest of the binding.
