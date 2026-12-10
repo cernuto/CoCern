@@ -472,7 +472,7 @@ public sealed class WakeTests
     {
         using var directory = new TempDirectory();
         var path = Path.Combine(directory.Path, "state.db");
-        var start = new DateTimeOffset(2026, 10, 29, 0, 0, 0, TimeSpan.Zero);
+        var start = DateTimeOffset.UtcNow;
         var seen = WakeState.Key("m1");
         using (var old = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
         {
@@ -601,7 +601,8 @@ public sealed class WakeTests
     }
     private sealed class Clock : TimeProvider
     {
-        public DateTimeOffset Now = new(2026, 10, 29, 0, 0, 0, TimeSpan.Zero);
+        // Starts at the real time: WakeState prunes by the system clock when it opens, so a fixed date fails once it is older than WakeState.Retention.
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
     }
     private sealed class Dispatch : IWakeDispatcher
