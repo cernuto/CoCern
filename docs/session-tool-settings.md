@@ -1,6 +1,12 @@
 # Per-chat tool settings
 
-The hub owns a tool profile for each individual open chat. This is on `main` and running: FC's chat was set to `worker` this way on 9 November 2026.
+Each open chat has its own hub-managed tool profile. To use [conversational administration](conversational-administration.md), check the app connection's permission and the profile of the specific chat. The dashboard's **Manager** role controls attribution and routing independently of these permissions.
+
+| Profile | Access to the 16 administration tools |
+| --- | --- |
+| `admin` | Available with an administrator credential. The settings tools and support report also require a connection on the hub PC. |
+| `diagnostics` | Includes the existing `analytics_query` and `hub_diagnose` reads with an administrator credential. The new administration tools remain hidden from this profile. |
+| `worker` or `chat` | No administration tools. Use the dashboard to inspect the selected session's profile. |
 
 An authenticated administrator can use `session_tool_settings_set` with the exact `repositoryId`, `targetSessionId`, selected `profile`, current `expectedVersion` and exact direct `humanWords`. The profiles are `worker`, `chat`, `diagnostics` and `admin`. A revision conflict requires rereading the setting and reviewing the change; it is never automatically retried with a newer version. The session retains the original words, administrator principal, timestamp and revision in its bounded audit.
 

@@ -29,6 +29,14 @@ Setup prints its installed executable path under `%LOCALAPPDATA%\CoCern\packages
 
 To add another PC, connect it to the hub’s LAN. On the hub, open **Connect → Add another PC** for the LAN address, certificate fingerprint and join code, then enter them in **Join another hub** on the second PC.
 
+## Check administrative access
+
+After updating the hub and adapter, reconnect the app to CoCern. To use [conversational administration](conversational-administration.md), check **Connect → App permissions → Administrator tools** on the hub PC for the intended app. Then check the [selected chat's profile](session-tool-settings.md). A repaired connection may have worker permissions.
+
+Ask “Use CoCern to show the latest three tasks on this board.” If the chat can run `manager_brief`, it has access to the new board reports. The settings tools and support report require a connection on the hub PC.
+
+When backing up an installation, keep the `<database>.operator-settings.json` file beside its database if present. It holds [settings overrides and change receipts](conversational-administration.md#change-hub-settings). The hub loads the overrides at startup.
+
 ## For maintainers
 
 ```powershell
