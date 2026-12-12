@@ -136,8 +136,10 @@ public sealed class DashboardTests
         Assert.False(sends.Task.IsCompleted);
     }
 
-    [Fact]
-    public async Task Dashboard_replays_the_recorded_answer_after_its_owner_closes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dashboard_replays_the_recorded_answer_after_its_owner_closes(bool useOperatorTool)
     {
         await using var host = OperatorHost();
         using var client = BrowserClient(host);
@@ -158,6 +160,32 @@ public sealed class DashboardTests
             """);
         var blocked = await host.Call(worker, "task_update", new { repositoryId = "repo", requestId = "block", sessionId, sessionToken, taskId, expectedVersion = claim.GetProperty("version").GetInt64(), workflow });
         var answer = new DashboardHumanAnswer("repo", "default", taskId, blocked.GetProperty("version").GetInt64(), "layout", "Narrow", Guid.NewGuid().ToString("N"), sessionId);
+        if (useOperatorTool)
+        {
+            // A preview of a forced close must leave the owner available for the decision below.
+            var impact = await host.Call(worker, RelayTools.ControlRequest, new { repositoryId = "repo", requestId = "preview-close",
+                command = "preview_close_sessions", targetSessionId = sessionId, force = true });
+            using var affected = JsonDocument.Parse(impact.GetProperty("dataJson").GetString()!);
+            Assert.Equal(1, affected.RootElement.GetProperty("wouldClose").GetInt32());
+            Assert.Equal(sessionId, affected.RootElement.GetProperty("ids")[0].GetString());
+            var choice = new { repositoryId = "repo", taskId, expectedVersion = answer.TaskVersion, ownerSessionId = sessionId, blockerId = "layout", option = "Narrow", requestId = "preview" };
+            var preview = await host.Call(worker, RelayTools.DecisionAnswer, choice);
+            using var proposal = JsonDocument.Parse(preview.GetProperty("dataJson").GetString()!);
+            var apply = new
+            {
+                choice.repositoryId, taskId, choice.expectedVersion, choice.ownerSessionId, choice.blockerId, choice.option,
+                requestId = answer.RequestId, apply = true, previewId = proposal.RootElement.GetProperty("previewId").GetString(), humanWords = "Use the narrow layout."
+            };
+            using var changed = await worker.PostAsJsonAsync("/api/tools/" + RelayTools.DecisionAnswer, apply with { option = "Wide", requestId = "changed" });
+            Assert.False(changed.IsSuccessStatusCode);
+            var recorded = await host.Call(worker, RelayTools.DecisionAnswer, apply);
+            Assert.Equal(answer.TaskVersion + 1, recorded.GetProperty("version").GetInt64());
+            using var closed = await client.PostAsJsonAsync("/dashboard/api/sessions/close", new { repositoryId = "repo", targetSessionId = sessionId, force = true });
+            Assert.Equal(1, (await closed.Content.ReadFromJsonAsync<DashboardCloseSessionsResult>())!.Closed);
+            var retried = await host.Call(worker, RelayTools.DecisionAnswer, apply);
+            Assert.Equal(recorded.GetProperty("version").GetInt64(), retried.GetProperty("version").GetInt64());
+            return;
+        }
         const string route = "/dashboard/api/waiting/answer";
         using var first = await client.PostAsJsonAsync(route, answer);
         first.EnsureSuccessStatusCode();

@@ -13,6 +13,7 @@ internal static class ToolSchemas
     /// </summary>
     public static Dictionary<string, object> ForwardingProperties(RelayTool tool)
     {
+        if (OperatorTools.Contains(tool.Name)) return OperatorTools.Properties(tool);
         var all = Properties(tool.Name);
         string[] extra = tool.Name switch
         {
@@ -33,7 +34,7 @@ internal static class ToolSchemas
             RelayTools.SendMessage => ["text", "recipientSessionId", "taskId", "replyTo", "ackMessageIds", "supersede", "wake"],
             RelayTools.CheckInbox => ["cursor", "limit", "presentStanding"],
             RelayTools.GetStatus => ["managerHistoryBefore", "managerHistoryOnly", "statusTag", "attentionDetail"],
-            RelayTools.ControlRequest => ["targetSessionId", "expectedManagerGeneration", "humanWords"],
+            RelayTools.ControlRequest => ["targetSessionId", "expectedManagerGeneration", "humanWords", "idleMinutes", "labelPrefix", "allSessions"],
             RelayTools.Ack => ["messageId", "messageIds", "waitingFor"],
             RelayTools.ClaimRenew => ["resourceId", "generation", "taskId", "claimGeneration", "leaseSeconds"],
             RelayTools.ClaimRelease => ["resourceId", "generation", "taskId", "claimGeneration", "expectedVersion"],
@@ -188,6 +189,7 @@ internal static class ToolSchemas
 
     public static Dictionary<string, object> Properties(string tool)
     {
+        if (OperatorTools.Contains(tool) && RelayToolCatalog.TryGet(tool, out var definition)) return OperatorTools.Properties(definition);
         var properties = new Dictionary<string, object>
         {
             ["repositoryId"] = new { type = "string", maxLength = RelayLimits.MaxIdentifierLength, description = EnvelopeDescription("repositoryId") },
@@ -441,8 +443,9 @@ internal static class ToolSchemas
             case RelayTools.ConnectApp:
                 properties["client"] = new { type = "string", @enum = ConnectClients.All }; properties["admin"] = new { type = "boolean" }; break;
             case RelayTools.ControlRequest:
-                properties["command"] = new { type = "string", @enum = new[] { "pause", "resume", "stop", "cancel", "register_resource", "revoke_machine", "close_sessions", "appoint_manager", "clear_manager" } };
-                properties["allSessions"] = new { type = "boolean", description = "stop only: pause globally and request cancellation from every known session across repositories. Cannot accompany sessionId, actionId or targetSessionId. Running tools and wake delivery are not interrupted." };
+                properties["command"] = new { type = "string", @enum = new[] { "pause", "resume", "stop", "cancel", "register_resource", "revoke_machine", "close_sessions", "appoint_manager", "clear_manager", "preview_close_sessions", "preview_stop" },
+                    description = "Before a bulk close or global stop, use preview_close_sessions or preview_stop and show the impact for confirmation." };
+                properties["allSessions"] = new { type = "boolean", description = "Use true for preview_stop or for a confirmed global stop. Omit sessionId, actionId and targetSessionId. Running tools are not interrupted." };
                 properties["idleMinutes"] = new { type = "integer", minimum = RelayLimits.MinCloseSessionsIdleMinutes, description = "close_sessions: sessions not seen for at least this many minutes." };
                 properties["labelPrefix"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxIdentifierLength, description = "close_sessions: sessions whose label starts with this, ignoring case; with idleMinutes both must match; alone, chats active in about the last 70 minutes are skipped." };
                 properties["targetSessionId"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxIdentifierLength, description = "appoint_manager: exact session to add as a manager of this repository; clear_manager: the one manager to remove (omit to remove them all); close_sessions: only this session, instead of the filters." };

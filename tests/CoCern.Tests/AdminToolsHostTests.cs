@@ -94,6 +94,47 @@ public sealed class AdminToolsHostTests : IDisposable
 
     // ---- Who may call them ----
 
+    [Fact]
+    public async Task Operator_tools_require_admin_and_local_settings_bind_confirmation_to_one_preview()
+    {
+        await using var host = Hub(IPAddress.Loopback, discovery: false);
+        using var worker = Worker(host);
+        var tools = RelayToolCatalog.All.Where(tool => OperatorTools.Contains(tool.Name)).ToArray();
+        Assert.Equal(16, tools.Length);
+        foreach (var tool in tools)
+        {
+            Assert.True(tool.AdministratorOnly && tool.OnDemand);
+            var schema = RelayToolCatalog.ForwardingSchema(tool);
+            var properties = schema.GetProperty("properties");
+            foreach (var required in schema.GetProperty("required").EnumerateArray())
+                Assert.True(properties.TryGetProperty(required.GetString()!, out _));
+            Assert.Equal(tool.IsMutation, properties.TryGetProperty("previewId", out _));
+            Assert.False(SessionToolProfiles.Allows("worker", tool.Name, administrator: true));
+            Assert.False(SessionToolProfiles.Allows("diagnostics", tool.Name, administrator: true));
+            var denied = await Post(worker, tool.Name, new { repositoryId = "repo" });
+            Assert.Equal(RelayErrorCodes.AdministratorRequired, denied.Code);
+        }
+
+        using var admin = host.AuthorizedClient();
+        var read = await Post(admin, RelayTools.SettingsGet, new { repositoryId = "repo" });
+        Assert.Equal("Ok", read.Code);
+        var expectedVersion = read.Data.GetProperty("version").GetInt64();
+        var preview = await Post(admin, RelayTools.SettingsUpdate, new { repositoryId = "repo", requestId = "preview", expectedVersion, archiveAfterDays = 7 });
+        Assert.Equal("Ok", preview.Code);
+        Assert.False(preview.Data.GetProperty("applied").GetBoolean());
+        var previewId = preview.Data.GetProperty("previewId").GetString();
+        var request = new { repositoryId = "repo", requestId = "save", expectedVersion, archiveAfterDays = 7, apply = true, previewId, humanWords = "Archive after seven days." };
+        Assert.Equal(RelayErrorCodes.InvalidArguments, (await Post(admin, RelayTools.SettingsUpdate, request with { archiveAfterDays = 3 })).Code);
+        Assert.Equal(RelayErrorCodes.InvalidArguments, (await Post(admin, RelayTools.SettingsUpdate, request with { humanWords = "" })).Code);
+        Assert.Equal("Ok", (await Post(admin, RelayTools.SettingsUpdate, request)).Code);
+        Assert.Equal("Ok", (await Post(admin, RelayTools.SettingsUpdate, request)).Code);
+        Assert.Equal(RelayErrorCodes.RequestConflict, (await Post(admin, RelayTools.SettingsUpdate, request with { archiveAfterDays = 5 })).Code);
+        var saved = (await Post(admin, RelayTools.SettingsGet, new { repositoryId = "repo" })).Data;
+        Assert.Equal(expectedVersion + 1, saved.GetProperty("version").GetInt64());
+        Assert.Equal(7, saved.GetProperty("afterRestart").GetProperty("archiveAfterDays").GetInt32());
+        Assert.Equal(read.Data.GetProperty("effective").GetRawText(), saved.GetProperty("effective").GetRawText());
+    }
+
     [Theory]
     [InlineData(RelayTools.HubDiagnose)]
     [InlineData(RelayTools.AddPc)]
@@ -233,6 +274,13 @@ public sealed class AdminToolsHostTests : IDisposable
         var connected = await Post(admin, RelayTools.ConnectApp, new { repositoryId = "repo", requestId = "forged", client = ConnectClients.Codex, admin = true });
         Assert.Equal(HttpStatusCode.Forbidden, connected.Status);
         Assert.Equal(RelayErrorCodes.HubPcRequired, connected.Code);
+        foreach (var tool in new[] { RelayTools.SupportReport, RelayTools.SettingsGet, RelayTools.SettingsUpdate })
+        {
+            var arguments = tool == RelayTools.SettingsUpdate
+                ? (object)new { repositoryId = "repo", requestId = "remote", expectedVersion = 0, archiveAfterDays = 7 }
+                : new { repositoryId = "repo" };
+            Assert.Equal(RelayErrorCodes.HubPcRequired, (await Post(admin, tool, arguments)).Code);
+        }
         Assert.Empty(connect.Runs);
     }
 

@@ -111,7 +111,8 @@ internal sealed class ToolRouter(Aggregates aggregates, ClaimComposer claims, Se
             // Administrator only, checked first, so a worker learns nothing about the hub's doc cache settings.
             RelayTools.DocSync => !caller.IsAdministrator ? Task.FromResult(Error(AdministratorRequired)) : docs.SyncAsync(args, cancellationToken),
             // The same, and only the caller's token decides: a session's role or being the recorded manager grants nothing here.
-            RelayTools.HubDiagnose or RelayTools.AddPc or RelayTools.ConnectApp => !caller.IsAdministrator ? Task.FromResult(Error(AdministratorRequired)) : admin.RunAsync(caller, tool, args, cancellationToken),
+            _ when tool is RelayTools.HubDiagnose or RelayTools.AddPc or RelayTools.ConnectApp || OperatorTools.Contains(tool) =>
+                !caller.IsAdministrator ? Task.FromResult(Error(AdministratorRequired)) : admin.RunAsync(caller, tool, args, cancellationToken),
             RelayTools.WorkerList or RelayTools.ControlRequest => aggregates.Control(caller, tool, args),
             RelayTools.TaskGet => aggregates.ReadTaskAsync(caller, args, cancellationToken),
             _ => aggregates.Board(caller, tool, args)

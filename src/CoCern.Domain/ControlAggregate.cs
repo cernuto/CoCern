@@ -222,7 +222,7 @@ internal static class ControlAggregate
     /// gets a clean <c>SessionUnknown</c> and opens again. One that refuses sends <see cref="Operations.SessionRestore"/> and comes back.
     /// Each close is fenced (see <see cref="ControlState.Fence"/>), so only the session's answer to this close can bring it back.
     /// </summary>
-    private static Closing CloseSessions(AggregateContext context, ControlState state, Func<string, DirectoryEntry?, bool> matches, int limit, bool idle, bool force = false, bool nativeDuplicate = false, bool exactTarget = false)
+    private static Closing CloseSessions(AggregateContext context, ControlState state, Func<string, DirectoryEntry?, bool> matches, int limit, bool idle, bool force = false, bool nativeDuplicate = false, bool exactTarget = false, bool preview = false)
     {
         var now = context.Now;
         var matched = state.Entries().Where(entry => matches(entry.Id, entry.Entry))
@@ -236,7 +236,7 @@ internal static class ControlAggregate
         foreach (var (id, session, seen, _, hold) in closable)
         {
             var room = closed.Count < limit;
-            if (state.RetireSuperseded(session, commit: room) is { } refused)
+            if (state.RetireSuperseded(session, commit: room && !preview) is { } refused)
             {
                 // A targeted operation needs this participant. A broad operation can still close other eligible rows.
                 if (room && (nativeDuplicate || exactTarget)) return new([], 0, 0, false, refused);
@@ -244,6 +244,7 @@ internal static class ControlAggregate
             }
             if (!room) { more = true; break; } // Another eligible row remains. Its private history was only checked.
             closed.Add(id);
+            if (preview) continue;
             state.Leave(id);
             var repository = session?.RepositoryId ?? "";
             var expire = new SessionExpire(repository, id, state.Fence(id, now, session?.NativeId, nativeDuplicate),
@@ -280,7 +281,7 @@ internal static class ControlAggregate
     /// held, the first closed IDs, and <c>more</c> when matching sessions are left for another call.
     /// An exact <c>targetSessionId</c> replaces the bulk filters; only this form permits <c>force: true</c>, which also overrides unresolved work.
     /// </summary>
-    private static RelayReply CloseSessionsByFilter(AggregateContext context)
+    private static RelayReply CloseSessionsByFilter(AggregateContext context, bool preview)
     {
         var args = context.Args;
         var force = false;
@@ -323,7 +324,10 @@ internal static class ControlAggregate
             && (target is null || id == target) && (prefix is null || session.Label.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
         var active = labelOnly ? state.Entries().Count(entry => Matches(entry.Id, entry.Entry) && entry.Entry!.LastSeen > cutoff) : 0;
         var result = CloseSessions(context, state, (id, session) => Matches(id, session) && session!.LastSeen <= cutoff, RelayLimits.MaxSessionsClosedPerCall,
-            idle: minutes is not null, force: force, exactTarget: target is not null);
+            idle: minutes is not null, force: force, exactTarget: target is not null, preview: preview);
+        if (preview && result.Refusal is null)
+            return Ok(new { preview = true, wouldClose = result.Closed.Count, kept = result.Kept, held = result.Held, active, more = result.More,
+                ids = result.Closed.Take(RelayLimits.MaxClosedSessionIds), truncated = result.Closed.Count > RelayLimits.MaxClosedSessionIds });
         return result.Refusal is { } refused ? Error(refused) : Ok(new { closed = result.Closed.Count, kept = result.Kept, held = result.Held, active, more = result.More, ids = result.Closed.Take(RelayLimits.MaxClosedSessionIds).ToArray() });
     }
 
@@ -652,22 +656,27 @@ internal static class ControlAggregate
         var allSessions = false;
         if (context.Args.ContainsKey("allSessions"))
         {
-            if (context.Args["allSessions"] is not JsonValue flag || !flag.TryGetValue(out allSessions) || command != "stop"
+            if (context.Args["allSessions"] is not JsonValue flag || !flag.TryGetValue(out allSessions) || command is not ("stop" or "preview_stop")
                 || context.Args.ContainsKey("sessionId") || context.Args.ContainsKey("actionId") || context.Args.ContainsKey("targetSessionId"))
                 return Error(InvalidArguments);
         }
+        // A distinct command name makes an older hub reject a preview instead of executing the operation.
+        if (command == "preview_stop" && !allSessions) return Error(InvalidArguments);
         if (allSessions)
         {
             var global = new ControlState(context.State);
-            global.Paused = true;
             var sessions = global.Entries().Where(entry => entry.Entry is not null).Select(entry => entry.Id).ToArray();
+            if (command == "preview_stop")
+                return Ok(new { preview = true, scope = "hub-wide", currentlyPaused = global.Paused, wouldPause = true,
+                    wouldRequestCancellation = sessions.Length, ids = sessions.Take(RelayLimits.MaxClosedSessionIds), truncated = sessions.Length > RelayLimits.MaxClosedSessionIds });
+            global.Paused = true;
             foreach (var id in sessions) global.RequestCancellation(id, "", context.Caller.PrincipalId, context.Now);
             context.Hint = new CoordinationHint.Dispatch();
             return Ok(new { paused = true, cancellationRequested = true, cancellationSessions = sessions.Length });
         }
         if (command is "appoint_manager" or "clear_manager") return ManagerSelection.Apply(context);
         if (command == "register_resource") return RegisterResource(context);
-        if (command == "close_sessions") return CloseSessionsByFilter(context);
+        if (command is "close_sessions" or "preview_close_sessions") return CloseSessionsByFilter(context, command == "preview_close_sessions");
         var state = new ControlState(context.State);
         var wasPaused = state.Paused;
         if (command is "pause" or "stop") state.Paused = true;

@@ -43,7 +43,7 @@
 }
 else
 {
-    var ranked = RankCandidates();
+    var ranked = RankReachableChats();
     <details>
         <summary>Assignment recommendation · @(ranked.Length == 0 ? "No reachable candidate" : Name(ranked[0].Chat))</summary>
         <p class="muted">Only chats with a fresh direct route on this repository qualify. Fewer active claims and no observed turn in progress come first, then related completions and operator assessments. The Manager chooses. Check tools, access and quota before assigning.</p>
@@ -120,24 +120,5 @@ else
         finally { saving = false; }
     }
 
-    private sealed record Candidate(DashboardSession Chat, bool Busy, int Active, int Total, int Related, TaskMatch? Best, int Assessed, int Accepted);
-
-    private Candidate[] RankCandidates()
-    {
-        var active = Tasks.Where(t => !string.IsNullOrEmpty(t.Owner) && t.LeaseUntil > Now).ToLookup(t => t.Owner);
-        var history = Tasks.Where(t => t.WorkflowState == "completed" && !string.IsNullOrEmpty(t.CompletedBySessionId)).ToLookup(t => t.CompletedBySessionId);
-        return Chats.Where(c => c.RepositoryId == Repository && !c.IncarnationMismatch && c.Reachable && c.RouteFreshUntil > Now)
-            .Select(chat =>
-            {
-                var previous = history[chat.SessionId].ToArray();
-                var matches = previous.Select(t => TaskMatch.Compare(t, Row.Title, Row.TaskTarget)).OfType<TaskMatch>().ToArray();
-                var reviewed = previous.Where(t => t.Assessment is { Correction: not "unassessed" }).ToArray();
-                return new Candidate(chat, chat.TurnPhase == "working" && chat.TurnObservedAt >= Now.AddMinutes(-15),
-                    active[chat.SessionId].Count(), previous.Length, matches.Length, matches.MaxBy(m => m.Score), reviewed.Length,
-                    reviewed.Count(t => t.Assessment!.Correction == "accepted_unchanged"));
-            })
-            .OrderBy(c => c.Busy).ThenBy(c => c.Active).ThenByDescending(c => c.Best?.Score ?? 0).ThenByDescending(c => c.Related)
-            .ThenByDescending(c => (c.Accepted + 1.0) / (c.Assessed + 2.0))
-            .ThenBy(c => c.Chat.UnreadMessages ?? int.MaxValue).ThenBy(c => c.Chat.SessionId, StringComparer.Ordinal).ToArray();
-    }
+    private DashboardTaskMatch.Candidate[] RankReachableChats() => DashboardTaskMatch.RankCandidates(Tasks, Row, Chats, Repository, Now);
 }

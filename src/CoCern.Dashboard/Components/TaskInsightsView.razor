@@ -5,7 +5,7 @@
 <section class="task-insights" aria-label="@(Parent is null ? "Source investigation" : "Delegated work")">
     @if (Parent is null)
     {
-        <form @onsubmit="CheckDraft" @onsubmit:preventDefault>
+        <form @onsubmit="FindDraftDuplicates" @onsubmit:preventDefault>
             <label>Draft task title <input @bind="draftTitle" @bind:event="oninput" @bind:after="ClearDraftMatches" placeholder="What are you planning to do?" maxlength="256" required /></label>
             <button type="submit" disabled="@string.IsNullOrWhiteSpace(draftTitle)">Check for duplicates</button>
         </form>
@@ -112,12 +112,9 @@
     [Parameter] public IEnumerable<DashboardBoardRow> Tasks { get; set; } = [];
 
     private string draftTitle = "";
-    private TaskMatch[]? draftMatches;
+    private DashboardTaskMatch[]? draftMatches;
     private void ClearDraftMatches() => draftMatches = null;
-    private void CheckDraft() => draftMatches = Tasks.Select(row => TaskMatch.Compare(row, draftTitle, null))
-        .OfType<TaskMatch>().OrderByDescending(m => m.Score)
-        .ThenBy(m => m.Task.WorkflowState == "completed").ThenByDescending(m => m.Task.UpdatedAt)
-        .ThenBy(m => m.Task.TaskId, StringComparer.Ordinal).Take(5).ToArray();
+    private void FindDraftDuplicates() => draftMatches = DashboardTaskMatch.Duplicates(Tasks, draftTitle).Take(5).ToArray();
 
     private static readonly (string, string)[] Details =
     [

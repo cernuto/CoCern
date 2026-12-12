@@ -54,6 +54,9 @@ internal sealed class AdminActionRecorder(Aggregates aggregates)
             : First(args, "targetSessionId", "machineId", "resourceId", "labelPrefix") ?? (Text(args, "command") is "cancel" or "stop" ? First(args, "sessionId") : null),
         RelayTools.OrderPut or RelayTools.OrderRemove => First(args, "orderId"),
         RelayTools.DocSync => First(args, "branch"),
+        RelayTools.DecisionAnswer => Bounded($"{Mode(args)} task {Text(args, "taskId")} blocker {Text(args, "blockerId")}"),
+        RelayTools.SettingsUpdate => Bounded($"{Mode(args)} {string.Join(", ", args.Select(p => p.Key).Where(key =>
+            key is "archiveAfterDays" or "backgroundRetentionDays" or "snoozeBoundaries" or "attentionMaxHoldMinutes"))}"),
         RelayTools.ConnectApp => First(args, "client") is { } client
             ? Bounded(client + (args["admin"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<bool>(out var admin)
                 ? " admin=" + (admin ? "true" : "false") : " admin=unchanged")) : null,
@@ -66,6 +69,8 @@ internal sealed class AdminActionRecorder(Aggregates aggregates)
         Aggregates.Parse(reply)["manager"] is JsonObject manager ? "manager generation " + Number(manager, "generation") : null;
 
     private static string? Bounded(string value) => CallTelemetry.Bounded(value);
+
+    private static string Mode(JsonObject args) => args["apply"]?.GetValue<bool>() == true ? "apply" : "preview";
 
     private static RelayReply Unlogged(RelayReply reply)
     {

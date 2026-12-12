@@ -16,16 +16,29 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
     public async Task<DashboardBoardPage> ReadChanges(long sinceRevision, long? snapshotRevision, int cursor)
     {
         var (repository, board, caller) = boards.AuthorizedScope(Context);
+        var args = PageQuery(repository, board, sinceRevision, snapshotRevision, cursor);
+        var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet, JsonSerializer.SerializeToElement(args), Context.ConnectionAborted);
+        if (reply.Code == RelayErrorCodes.DeltaRestartRequired || reply.Code == RelayErrorCodes.InvalidArguments && sinceRevision > 0)
+            return new(0, null, [], Restart: true);
+        if (!reply.Ok) throw new HubException("Board changes are unavailable.");
+        var page = ProjectPage(reply);
+        boards.AuthorizedScope(Context);
+        return page;
+    }
+
+    internal static JsonObject PageQuery(string repository, string board, long sinceRevision, long? snapshotRevision, int cursor)
+    {
         var args = new JsonObject
         {
             ["repositoryId"] = repository, ["boardId"] = board, ["sinceRevision"] = sinceRevision,
             ["cursor"] = cursor, ["limit"] = 24, ["dashboardRows"] = true
         };
         if (snapshotRevision.HasValue) args["snapshotRevision"] = snapshotRevision.Value;
-        var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet, JsonSerializer.SerializeToElement(args), Context.ConnectionAborted);
-        if (reply.Code == RelayErrorCodes.DeltaRestartRequired || reply.Code == RelayErrorCodes.InvalidArguments && sinceRevision > 0)
-            return new(0, null, [], Restart: true);
-        if (!reply.Ok) throw new HubException("Board changes are unavailable.");
+        return args;
+    }
+
+    internal static DashboardBoardPage ProjectPage(RelayReply reply)
+    {
         using var data = JsonDocument.Parse(reply.DataJson);
         var page = data.RootElement;
         var now = DateTimeOffset.UtcNow;
@@ -58,7 +71,6 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
                     ? new(Scalar(assessment, "outcome")!, Scalar(assessment, "correction")!, Scalar(assessment, "reason")!,
                         Scalar(assessment, "actor")!, Scalar(assessment, "at")!) : null, Scalar(item, "taskTarget"));
         }).ToArray();
-        boards.AuthorizedScope(Context);
         return new(page.GetProperty("snapshotRevision").GetInt64(),
             page.GetProperty("nextCursor") is { ValueKind: JsonValueKind.Number } next ? next.GetInt32() : null, rows, SampledAt: now);
     }

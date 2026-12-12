@@ -140,7 +140,7 @@ public static class CoordinationTools
     /// </summary>
     internal static JsonElement WithOwnSession(JsonElement arguments, string? session)
     {
-        if (session is null || arguments.ValueKind != JsonValueKind.Object || ChatLocators.Text(arguments, "command") != "close_sessions" || arguments.TryGetProperty("sessionId", out _)) return arguments;
+        if (session is null || arguments.ValueKind != JsonValueKind.Object || ChatLocators.Text(arguments, "command") is not ("close_sessions" or "preview_close_sessions") || arguments.TryGetProperty("sessionId", out _)) return arguments;
         var node = JsonNode.Parse(arguments.GetRawText())!.AsObject();
         node["sessionId"] = session;
         return JsonSerializer.SerializeToElement(node);

@@ -89,6 +89,10 @@ Run one hub on your PC and connect the apps you use. Add other PCs when you need
 
 </details>
 
+## Run CoCern from a chat
+
+With administrator tools enabled for the connection and chat, try “Brief me on this board, rank pending decisions by how many tasks they hold up, and show recent incidents.” For a change, try “Preview archiving completed tasks after seven days.” Review the proposed change before confirming. [Conversational administration](docs/conversational-administration.md) explains the tools, permissions and limits.
+
 ## Avoid repeating work
 
 On **Tasks**, enter a draft title and choose **Check for duplicates**. Open the closest active or completed tasks to compare their scope and evidence. A match never changes a task or transfers a claim.
@@ -125,7 +129,7 @@ Coordination uses calls and context too. CoCern provides conditional reads, boun
 | Doc search returns ranked section snippets and anchors within a 2,000-token budget; `doc_section` reads a chosen section. | Reading files to find one paragraph. |
 | Default reply-budget enforcement can drop optional detail or shorten paged lists with continuation cursors. Required results are preserved; not every oversized reply can be reduced to its budget. | Unnecessary reply detail. |
 | For standard adapters, `COCERN_PROFILE=chat` selects a small messaging-only tool set. Joined chats also have separate hub-side tool profiles. | Tool-catalog overhead. |
-| With `COCERN_ON_DEMAND_TOOLS=true`, which Connect writes for Codex on the hub's PC, the 18 rarely used tools are not listed; a chat finds them with `tool_describe` and runs them with `tool_call`. The listed definitions fall from about 5,000 tokens (worker) or 6,000 (administrator) to about 3,600, and the list no longer changes between the `worker`, `diagnostics` and `admin` profiles. | Tool-catalog overhead, and reconnecting Codex after a profile change. |
+| With `COCERN_ON_DEMAND_TOOLS=true`, which Connect writes for Codex on the hub's PC, a chat finds less frequent tools through `tool_describe` and runs them with `tool_call`. The listed tools stay the same across the `worker`, `diagnostics` and `admin` profiles. The hub checks the named tool on every call. | Tool-catalog overhead and reconnecting Codex after a profile change. |
 | Tips nudge an agent that rereads or polls, and analytics shows tokens per task and reply size by tool. | Waste you couldn't see. |
 
 Orleans keeps active boards, sessions and claims in memory. Writes persist to local SQLite, activity logging uses a background queue, and analytics queries read a separate snapshot. Reply-budget enforcement can still count tokens on the call path.

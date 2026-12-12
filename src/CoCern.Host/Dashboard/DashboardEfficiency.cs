@@ -28,6 +28,21 @@ internal sealed class DashboardEfficiency(IServiceProvider services, DashboardSe
         }
         if (!Authorized()) return Results.StatusCode(403);
         var cancellation = context.RequestAborted;
+        var snapshot = await SnapshotAsync(repository, cancellation);
+        // Enrollment and repository authority can change while the bounded read is in flight.
+        if (!Authorized()) return Results.StatusCode(403);
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(snapshot);
+
+        bool Authorized()
+        {
+            var caller = security.Caller(context.User, DateTimeOffset.UtcNow);
+            return caller is not null && (repository is null ? caller.IsAdministrator : caller.MayAccess(repository));
+        }
+    }
+
+    internal async Task<DashboardEfficiencySnapshot> SnapshotAsync(string? repository, CancellationToken cancellation)
+    {
         await gate.WaitAsync(cancellation);
         DashboardEfficiencySnapshot snapshot;
         try
@@ -46,16 +61,7 @@ internal sealed class DashboardEfficiency(IServiceProvider services, DashboardSe
         }
         finally { gate.Release(); }
         cancellation.ThrowIfCancellationRequested();
-        // Enrollment and repository authority can change while the bounded read is in flight.
-        if (!Authorized()) return Results.StatusCode(403);
-        context.Response.Headers.CacheControl = "no-store";
-        return Results.Ok(snapshot);
-
-        bool Authorized()
-        {
-            var caller = security.Caller(context.User, DateTimeOffset.UtcNow);
-            return caller is not null && (repository is null ? caller.IsAdministrator : caller.MayAccess(repository));
-        }
+        return snapshot;
     }
 
     private async Task<DashboardEfficiencySnapshot> ReadAsync(string? repository, CancellationToken cancellation)

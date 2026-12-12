@@ -48,22 +48,24 @@ public static class RelayHostBuilderExtensions
         builder.Services.TryAddSingleton(services => new AdapterZipCache(AdapterZipCache.DefaultFolder(services.GetRequiredService<IConfiguration>(), services.GetRequiredService<IHostEnvironment>())));
         builder.Services.AddCoCernCore();
         builder.Services.AddSingleton<RepositoryCatalog>();
+        builder.Services.AddSingleton<OperatorSettings.State>();
         builder.Services.AddSingleton(services =>
         {
             var configuration = services.GetRequiredService<IConfiguration>();
+            var settings = services.GetRequiredService<OperatorSettings.State>().Effective;
             return new AttentionOptions
             {
                 Enabled = configuration.GetValue("Relay:Attention:Enabled", true),
-                MaxHoldMinutes = configuration.GetValue("Relay:Attention:MaxHoldMinutes", RelayLimits.DefaultAttentionMaxHoldMinutes),
-                SnoozeBoundaries = configuration.GetValue("Relay:Attention:SnoozeBoundaries", RelayLimits.DefaultAttentionSnoozeBoundaries),
+                MaxHoldMinutes = settings.AttentionMaxHoldMinutes,
+                SnoozeBoundaries = settings.SnoozeBoundaries,
                 ItemExpiryDays = configuration.GetValue("Relay:Attention:ItemExpiryDays", RelayLimits.DefaultAttentionExpiryDays)
             }.Validated();
         });
         builder.Services.AddSingleton(services => AnomalySettings(services.GetRequiredService<IConfiguration>()));
-        // Finished tasks leave their board after Relay:Board:ArchiveAfterDays (default 30), or sooner when it nears its task limit.
+        // Finished tasks leave their board after the configured archive interval, or sooner when it nears its task limit.
         builder.Services.AddSingleton(services => new BoardOptions
         {
-            ArchiveAfterDays = services.GetRequiredService<IConfiguration>().GetValue("Relay:Board:ArchiveAfterDays", RelayLimits.DefaultArchiveAfterDays)
+            ArchiveAfterDays = services.GetRequiredService<OperatorSettings.State>().Effective.ArchiveAfterDays
         }.Validated());
         // Standing orders are on by default; the board grains read the same options to decide whether orders run.
         builder.Services.AddSingleton(services =>
@@ -139,7 +141,7 @@ public static class RelayHostBuilderExtensions
             {
                 Enabled = configuration.GetValue("Relay:Activity:Enabled", true),
                 RetentionDays = configuration.GetValue("Relay:Activity:RetentionDays", 30) is var days and >= 1 ? days : throw new InvalidOperationException("Relay:Activity:RetentionDays must be at least 1."),
-                BackgroundRetentionDays = configuration.GetValue("Relay:Activity:BackgroundRetentionDays", 1) is var backgroundDays and >= 0 ? backgroundDays : throw new InvalidOperationException("Relay:Activity:BackgroundRetentionDays must be nonnegative.")
+                BackgroundRetentionDays = services.GetRequiredService<OperatorSettings.State>().Effective.BackgroundRetentionDays
             };
             var search = new SearchOptions { Enabled = configuration.GetValue("Relay:Search:Enabled", true) };
             return new SqliteStore(DatabasePath(configuration, services.GetRequiredService<IHostEnvironment>()), activity, search)

@@ -740,7 +740,8 @@ internal static class TaskBoardAggregate
             || task.Json[BoardTask.HumanAnswersKey]?[id] is not null) return VersionConflict(task.Version);
         if (task.Messages.Count >= MaxConversation) return Error(CapacityExceeded);
         var version = task.Version + 1;
-        var text = HumanAnswerText(blocker, option);
+        var viaMcp = context.Caller.IsInternal && Text(context.Args, "previewId").Length > 0;
+        var text = HumanAnswerText(blocker, option, viaMcp);
         var entry = TaskMessage.Create(Guid.NewGuid().ToString("N"), task.TaskId, text, InboxMessage.HumanAnswerKind, null, context.Caller.PrincipalId, "", context.Now, version);
         if (CheckReadable(entry.Json) is { } unreadable) return unreadable;
         task.Messages.Add(entry.Json);
@@ -748,16 +749,18 @@ internal static class TaskBoardAggregate
         task.UpdatedAt = context.Now;
         task.UpdatedBy = context.Caller.PrincipalId;
         task.Version = version;
-        QueueHumanAnswer(context, task, id, task.Owner, entry.MessageId, text, context.Caller.PrincipalId);
+        QueueHumanAnswer(context, task, id, task.Owner, entry.MessageId, text, context.Caller.PrincipalId, viaMcp);
         return Ok(new { taskId = task.TaskId, messageId = entry.MessageId }, version);
     }
 
-    private static void QueueHumanAnswer(AggregateContext context, BoardTask task, string blockerId, string recipient, string messageId, string text, string author)
+    private static void QueueHumanAnswer(AggregateContext context, BoardTask task, string blockerId, string recipient, string messageId, string text, string author, bool viaMcp)
     {
         var attempt = ObjectAt(ObjectAt(task.Json, BoardTask.HumanAnswerDeliveriesKey), blockerId);
         attempt["messageId"] = messageId;
         attempt["recipient"] = recipient;
         attempt["author"] = author;
+        if (viaMcp) attempt["viaMcp"] = true;
+        else attempt.Remove("viaMcp");
         attempt.Remove("failure");
         context.Send(recipient, new MessageDelivery(new InboxMessage
         {
@@ -784,7 +787,8 @@ internal static class TaskBoardAggregate
         return Ok(new { taskId = task.TaskId }, task.Version);
     }
 
-    private static string HumanAnswerText(WorkflowBlocker blocker, string answer) => $"Dashboard answer to {blocker.Id} ({blocker.Summary}): {answer}";
+    private static string HumanAnswerText(WorkflowBlocker blocker, string answer, bool viaMcp = false) =>
+        $"{(viaMcp ? "MCP" : "Dashboard")} answer to {blocker.Id} ({blocker.Summary}): {answer}";
 
     // An answer already in an outbox at upgrade has no attempt record. Its ID must name the most
     // recent conversation entry for exactly one still-active recorded choice before we attach a failure.
@@ -820,11 +824,12 @@ internal static class TaskBoardAggregate
         if (recipient.Length == 0 || recipient != Text(context.Args, "expectedOwner")) return VersionConflict(task.Version);
         if (HumanDecisionOwnerRefusal(context.Args) is { } refusal) return refusal;
         var messageId = Guid.NewGuid().ToString("N");
-        var text = HumanAnswerText(new WorkflowBlocker(question), answer.GetValue<string>());
+        var viaMcp = attempt["viaMcp"]?.GetValue<bool>() == true;
+        var text = HumanAnswerText(new WorkflowBlocker(question), answer.GetValue<string>(), viaMcp);
         task.Version++;
         task.UpdatedAt = context.Now;
         task.UpdatedBy = context.Caller.PrincipalId;
-        QueueHumanAnswer(context, task, id, recipient, messageId, text, Text(attempt, "author"));
+        QueueHumanAnswer(context, task, id, recipient, messageId, text, Text(attempt, "author"), viaMcp);
         return Ok(new { taskId = task.TaskId, messageId }, task.Version);
     }
 

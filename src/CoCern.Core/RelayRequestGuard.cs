@@ -30,6 +30,11 @@ internal static class RelayRequestGuard
             // A repeated key would let checks and the operation read different values, so it is refused (building the object throws on one).
             args = JsonNode.Parse(raw)!.AsObject();
             _ = args.Count;
+            if (OperatorTools.Contains(tool.Name))
+            {
+                if (!caller.IsAdministrator) return Replies.Error(AdministratorRequired);
+                if (OperatorTools.InvalidField(tool, args) is { } invalid) return Replies.Error(InvalidArguments, new { field = invalid });
+            }
             // Refuse widened decision envelopes before stripping private or telemetry fields. The hub adds its incarnation later.
             // Adapters attach acting proof to every joined call; a goal approval also carries its task, version, participants and expiry,
             // which StandingPreferences.ApproveGoal fences again. Anything else still widens the envelope.
@@ -94,6 +99,10 @@ internal static class RelayRequestGuard
             || projection is not ("probe" or "prompt") || args.Any(field => field.Key is not
                 ("repositoryId" or "sessionId" or "sessionToken" or "actingSessionId" or "actingSessionToken" or "backgroundCall" or "statusProjection"))))
             return Replies.Error(InvalidArguments, new { field = "statusProjection" });
+        // Preview commands have their own names. Never mistake a preview-shaped payload for a live control.
+        if (tool.Name == RelayTools.ControlRequest && (args.ContainsKey("preview") || args.ContainsKey("apply") ||
+            args.ContainsKey("previewId") || args.ContainsKey("dryRun")))
+            return Replies.Error(InvalidArguments, new { field = "command", hint = "Use preview_close_sessions or preview_stop." });
         // Machine revocation dispatches directly to discovery, outside the control aggregate's argument fence.
         if (tool.Name == RelayTools.ControlRequest && Text(args, "command") == "revoke_machine" && args.ContainsKey("allSessions"))
             return Replies.Error(InvalidArguments, new { field = "allSessions" });

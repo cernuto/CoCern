@@ -13,6 +13,8 @@ logs/
 *.db-shm
 *.db-wal
 *.db.lock
+*.operator-settings.json
+*.operator-settings.json.*.tmp
 
 # Python bytecode
 __pycache__/

@@ -38,6 +38,14 @@ internal sealed class AdminToolsService(IServiceProvider services, Func<string, 
         RelayTools.HubDiagnose => DiagnoseAsync(cancellationToken),
         RelayTools.AddPc => Task.FromResult(AddPc()),
         RelayTools.ConnectApp => ConnectAsync(caller, args, cancellationToken),
+        RelayTools.SettingsGet or RelayTools.SettingsUpdate or RelayTools.SupportReport when !OnHubPc() => Task.FromResult(NotOnHubPc()),
+        RelayTools.SettingsGet or RelayTools.SettingsUpdate => OperatorSettings.RunAsync(services, caller, tool, args, cancellationToken),
+        RelayTools.ManagerBrief or RelayTools.DecisionList or RelayTools.DecisionAnswer or RelayTools.TaskDuplicates or
+            RelayTools.AssignmentSuggest or RelayTools.StandingReview or RelayTools.RepositoryList =>
+            OperatorBoard.RunAsync(services, caller, tool, args, cancellationToken),
+        RelayTools.IncidentList or RelayTools.EfficiencyReport or RelayTools.ActivitySearch or RelayTools.LogSearch or
+            RelayTools.AnalyticsCompare or RelayTools.SupportReport or RelayTools.NodeStatus =>
+            OperatorReports.RunAsync(services, caller, tool, args, cancellationToken),
         _ => Task.FromResult(Error(UnknownTool))
     };
 
@@ -55,7 +63,7 @@ internal sealed class AdminToolsService(IServiceProvider services, Func<string, 
         // Only behind a running listener, whose start already settled where the certificate lives: CertificatePath can otherwise copy an older one into place.
         var certificate = fingerprint is null ? null : HubNetwork.CertificatePath(configuration, services.GetRequiredService<IHostEnvironment>());
         var (snapshotAge, analyticsUnavailable) = AnalyticsAge(now);
-        var (observation, sessionsUnavailable) = await ObserveAsync(now, cancellationToken);
+        var (observation, sessionsUnavailable) = await ObserveAsync(services, now, cancellationToken);
         // Any failure to read the offered release means none is offered, so every PC's adapter-current is unknown rather than out of date.
         var offered = services.GetService<DashboardConnect>() is { } connect && services.GetService<AdapterZipCache>() is { } cache ? await connect.OfferedReleaseAsync(cache, cancellationToken) : null;
         var pcs = (observation?.Machines ?? []).OrderBy(machine => machine.Reachable).ThenBy(machine => machine.LastSeenAt)
@@ -78,7 +86,7 @@ internal sealed class AdminToolsService(IServiceProvider services, Func<string, 
     }
 
     /// <summary>The sessions and PCs as the dashboard's collector reads them, read directly because that collector samples only while a viewer is connected.</summary>
-    private async Task<(RelayObservation? Observation, string? Unavailable)> ObserveAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    internal static async Task<(RelayObservation? Observation, string? Unavailable)> ObserveAsync(IServiceProvider services, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var source = services.GetRequiredService<IRelayObservationSource>();
         var incarnation = services.GetRequiredService<RelayApplication>().IncarnationId;
@@ -129,7 +137,7 @@ internal sealed class AdminToolsService(IServiceProvider services, Func<string, 
     /// The reply with the most of its list that fits, at least <paramref name="least"/>. Past the wire limit the whole reply would be refused, and past
     /// its token budget compaction would cut long text such as a command short, so the list gives way instead.
     /// </summary>
-    private static JsonObject Fitted<T>(string tool, int count, Func<int, T> reply, ITokenCounter? counter, int least)
+    internal static JsonObject Fitted<T>(string tool, int count, Func<int, T> reply, ITokenCounter? counter, int least)
     {
         var budget = RelayToolCatalog.TryGet(tool, out var definition) ? definition.TokenBudget : RelayLimits.DefaultReplyTokens;
         for (var kept = count; ; kept--)

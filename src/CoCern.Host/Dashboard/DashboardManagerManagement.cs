@@ -134,6 +134,13 @@ public static class DashboardManagerManagement
 
     private static async Task<IResult> ExecuteHumanDecisionAsync(IGrainFactory grains, RelayCaller caller, string operation, JsonObject args)
     {
+        var reply = await SubmitToOwnerAsync(grains, caller, operation, args);
+        var status = reply.Code == RelayErrorCodes.SessionUnknown ? StatusCodes.Status409Conflict : ToolResults.Status(reply);
+        return Results.Json(new DashboardHumanAnswerResult(reply.Ok, reply.Code, reply.Ok ? reply.Version : null), statusCode: status);
+    }
+
+    internal static async Task<RelayReply> SubmitToOwnerAsync(IGrainFactory grains, RelayCaller caller, string operation, JsonObject args)
+    {
         var repository = args["repositoryId"]!.GetValue<string>();
         var owner = args["expectedOwner"]!.GetValue<string>();
         var board = grains.GetGrain<ITaskBoardGrain>(AggregateKinds.BoardKey(repository, args["boardId"]!.GetValue<string>()));
@@ -156,8 +163,7 @@ public static class DashboardManagerManagement
             else args[Operations.HumanDecisionOwnerRefusalField] = open.Code;
             reply = await board.ExecuteAsync(caller, operation, args.ToJsonString());
         }
-        var status = reply.Code == RelayErrorCodes.SessionUnknown ? StatusCodes.Status409Conflict : ToolResults.Status(reply);
-        return Results.Json(new DashboardHumanAnswerResult(reply.Ok, reply.Code, reply.Ok ? reply.Version : null), statusCode: status);
+        return reply;
     }
 
     private static string? Viewer(HttpContext context) => DashboardSecurity.SecureTransport(context) && context.User.Identity?.IsAuthenticated == true

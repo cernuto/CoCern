@@ -33,18 +33,34 @@ public sealed class DashboardAnalytics(IAnalyticsTool tool, IServiceProvider ser
             return Results.StatusCode(403);
 
         var cancellation = context.RequestAborted;
+        if (context.Request.Query.ContainsKey("investigation"))
+            return await InvestigateAsync(context, services.GetService<IAnalyticsQueries>() as AnalyticsService, repository, days);
+        var snapshot = await SnapshotAsync(principal, repository, days, cancellation);
+        // A conditional dashboard refresh saves transferring and reprocessing an unchanged report.
+        // Bind the tag to the entire response, including repository, period and snapshot identity.
+        if (snapshot.Status == "ready" && snapshot.Queries.All(report => report.Error is null))
+        {
+            var tag = "\"" + Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions))).ToLowerInvariant() + "\"";
+            context.Response.Headers.ETag = tag;
+            context.Response.Headers.CacheControl = "private, no-cache";
+            if (context.Request.Headers.IfNoneMatch.Any(value => value?.Split(',').Any(candidate => candidate.Trim() == tag) == true))
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+        return Results.Ok(snapshot);
+    }
+
+    internal async Task<DashboardAnalyticsSnapshot> SnapshotAsync(string principal, string repository, int days, CancellationToken cancellation, string? reportName = null)
+    {
         // The tool's wire timestamp has second precision. Check the actual source timestamp too,
         // so a refresh twice in one second cannot produce a mixed comparison.
         var source = services.GetService<IAnalyticsQueries>() as AnalyticsService;
-        if (context.Request.Query.ContainsKey("investigation"))
-            return await InvestigateAsync(context, source, repository, days);
         var sourceAt = source?.SnapshotAt;
         var sourcePath = source?.SnapshotPath;
         var snapshot = new DashboardAnalyticsSnapshot { RepositoryId = repository, Days = days, Message = UnknownHistory };
         var reports = new List<DashboardAnalyticsQuery>();
         var rowCount = 0;
         // test_effort reads a precomputed file on its own clock; it has its own endpoint and page, and is no part of one snapshot's comparison.
-        foreach (var name in AnalyticsQueryNames.All.Where(name => name != AnalyticsQueryNames.TestEffort))
+        foreach (var name in AnalyticsQueryNames.All.Where(name => name != AnalyticsQueryNames.TestEffort && (reportName is null || reportName == name)))
         {
             cancellation.ThrowIfCancellationRequested();
             var report = new DashboardAnalyticsQuery { Name = name };
@@ -134,22 +150,12 @@ public sealed class DashboardAnalytics(IAnalyticsTool tool, IServiceProvider ser
         }
         if (JsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions).Length > MaxDashboardReplyBytes)
             return State("too-large", "The combined analytics result exceeds the reply limit. Choose a shorter period.");
-        // A conditional dashboard refresh saves transferring and reprocessing an unchanged report.
-        // Bind the tag to the entire response, including repository, period and snapshot identity.
-        if (snapshot.Status == "ready" && reports.All(report => report.Error is null))
-        {
-            var tag = "\"" + Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(snapshot, JsonOptions))).ToLowerInvariant() + "\"";
-            context.Response.Headers.ETag = tag;
-            context.Response.Headers.CacheControl = "private, no-cache";
-            if (context.Request.Headers.IfNoneMatch.Any(value => value?.Split(',').Any(candidate => candidate.Trim() == tag) == true))
-                return Results.StatusCode(StatusCodes.Status304NotModified);
-        }
-        return Results.Ok(snapshot);
+        return snapshot;
 
-        IResult State(string status, string message) => Results.Ok(new DashboardAnalyticsSnapshot
+        DashboardAnalyticsSnapshot State(string status, string message) => new()
         {
             RepositoryId = repository, Days = days, Status = status, Message = message
-        });
+        };
     }
 
     private static async Task<IResult> InvestigateAsync(HttpContext context, AnalyticsService? source, string repository, int days)

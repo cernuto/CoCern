@@ -16,22 +16,28 @@ internal static class SupportReport
         var observed = collector.Current;
         var analytics = context.RequestServices.GetService<IAnalyticsQueries>() as AnalyticsService;
         var traces = diagnostics.Read();
-        DashboardConnectStatus? connections = null;
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-        budget.CancelAfter(TimeSpan.FromSeconds(8));
-        try { connections = await connect.StatusAsync(null, budget.Token); }
-        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
+        var connections = await ReadConnectionsAsync(connect, context.RequestAborted);
         var report = Describe(observed, traces, connections, analytics?.SnapshotAt, DateTimeOffset.UtcNow);
         return Results.File(JsonSerializer.SerializeToUtf8Bytes(report, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }),
             "application/json", "cocern-support.json");
+    }
+
+    internal static async Task<DashboardConnectStatus?> ReadConnectionsAsync(DashboardConnect connect, CancellationToken cancellationToken)
+    {
+        DashboardConnectStatus? connections = null;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(TimeSpan.FromSeconds(8));
+        try { connections = await connect.StatusAsync(null, budget.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
+        return connections;
     }
 
     private static string? NumericVersion(string? input) =>
         Version.TryParse(input?.Split('+', '-')[0], out var version) ? version.ToString() : null;
 
     internal static object Describe(DashboardSnapshot sample, ConnectionDiagnosticsSnapshot traces,
-        DashboardConnectStatus? connections, DateTimeOffset? snapshotAt, DateTimeOffset now)
+        DashboardConnectStatus? connections, DateTimeOffset? snapshotAt, DateTimeOffset now, int? machineLimit = null)
     {
         var tips = new List<string>();
         var unreachable = sample.Machines.Count(x => !x.Reachable);
@@ -54,7 +60,7 @@ internal static class SupportReport
         {
             format = 1, generatedAt = now, observedAt = sample.ObservedAt, hubVersion = NumericVersion(sample.Host.Version),
             runtime = Environment.Version.ToString(), sample.Host.StartedAt, sample.SessionsTruncated,
-            machines = sample.Machines.Select((m, i) => new { number = i + 1, m.Reachable, m.SessionCount,
+            machines = sample.Machines.Take(machineLimit ?? sample.Machines.Length).Select((m, i) => new { number = i + 1, m.Reachable, m.SessionCount,
                 adapterVersion = NumericVersion(m.AdapterVersion), m.AdapterCurrent, m.LastSeenAt }),
             sessions = new { observed = sample.Sessions.Length, missingProof, unmatched, staleRoutes,
                 unknownRoutes = sample.Sessions.Count(x => !x.RouteFreshUntil.HasValue), reachable = sample.Sessions.Count(x => x.Reachable),
