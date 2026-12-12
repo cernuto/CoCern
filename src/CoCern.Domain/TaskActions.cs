@@ -81,6 +81,7 @@ internal static class TaskActions
     private static void MakeRoom(BoardTask task, JsonArray history, string settledId)
     {
         var size = ByteSize(task.Json);
+        if (size <= RelayLimits.MaxTaskBytes) return;
         bool Over() => size > RelayLimits.MaxTaskBytes;
         void DropBodies(IEnumerable<JsonObject> entries)
         {

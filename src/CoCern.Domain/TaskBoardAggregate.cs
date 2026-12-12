@@ -26,8 +26,9 @@ internal static class TaskBoardAggregate
         var board = new BoardState(context.State);
         var tasks = board.TaskMap;
         // Migrate only current markers. No copied history or changes to optimistic task versions.
-        foreach (var task in tasks.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new BoardTask(x.Value!.AsObject())))
-            if (!task.HasChangeRevision) board.MarkChanged(task);
+        foreach (var entry in tasks.Where(x => !new BoardTask(x.Value!.AsObject()).HasChangeRevision)
+                     .OrderBy(x => x.Key, StringComparer.Ordinal))
+            board.MarkChanged(new BoardTask(entry.Value!.AsObject()));
         if (context.Operation is EventWaitSources.SourceWatchOperation or EventWaitSources.SourceUnwatchOperation)
             return EventWaitSources.HandleSource(context, AggregateKinds.Board);
         var taskId = Text(context.Args, "taskId");
@@ -251,9 +252,9 @@ internal static class TaskBoardAggregate
             if (factKey.Length > 0) return facts.ContainsKey(factKey) ? Ok(new { key = factKey, value = facts[factKey] }, version) : Error(NotFound);
             return Page(facts.Select(x => (JsonNode)new JsonObject { ["key"] = x.Key, ["value"] = x.Value?.DeepClone() }), args) with { Version = version };
         }
-        var recent = Recent(task);
-        if (ByteSize(recent) > RelayLimits.MaxPayloadBytes) return Ok(Summary(task), version);
-        return Ok(recent, version);
+        var recent = Ok(Recent(task), version);
+        return System.Text.Encoding.UTF8.GetByteCount(recent.DataJson) > RelayLimits.MaxPayloadBytes
+            ? Ok(Summary(task), version) : recent;
     }
 
     /// <summary>
@@ -300,11 +301,15 @@ internal static class TaskBoardAggregate
         };
         foreach (var key in new[] { BoardTask.UpdatedAtKey, BoardTask.UpdatedByKey, BoardTask.ArchivedAtKey, "parentTaskId" })
             if (task.Json[key] is { } value) brief[key] = value.DeepClone();
-        bool Fits() => FitsWire(Ok(brief, task.Version), maximumBytes);
+        RelayReply? FittedBrief()
+        {
+            var candidate = Ok(brief, task.Version);
+            return FitsWire(candidate, maximumBytes) ? candidate : null;
+        }
         bool Include(string key, JsonNode value)
         {
             brief[key] = value;
-            if (Fits()) return true;
+            if (FittedBrief() is not null) return true;
             brief.Remove(key);
             return false;
         }
@@ -344,24 +349,35 @@ internal static class TaskBoardAggregate
         brief["actionCount"] = task.Actions.Count;
         foreach (var section in ListSections) brief[section + "Total"] = task.Section(section).Count;
         // Count/refusal markers can tip an otherwise exact-fit group over the cap. Remove groups atomically, never their text.
-        if (!Fits() && brief.Remove("facts")) Need(BoardTask.FactsKey);
-        if (!Fits() && brief.Remove("unresolvedActions") && brief["unresolvedActionCount"]!.GetValue<int>() > 0) Need(BoardTask.ActionsKey);
-        if (!Fits() && brief.Remove(BoardTask.WorkflowKey))
+        var result = FittedBrief();
+        if (result is null && brief.Remove("facts"))
+        {
+            Need(BoardTask.FactsKey);
+            result = FittedBrief();
+        }
+        if (result is null && brief.Remove("unresolvedActions"))
+        {
+            if (unresolved.Count > 0) Need(BoardTask.ActionsKey);
+            result = FittedBrief();
+        }
+        if (result is null && brief.Remove(BoardTask.WorkflowKey))
         {
             brief["workflowState"] = task.Workflow!.State;
             Need(BoardTask.WorkflowKey);
+            result = FittedBrief();
         }
         // Extremely long required IDs/resources can outweigh the brief budget themselves. Refuse this projection rather than clip them.
-        if (!Fits()) return Error(PayloadTooLarge, new { taskId = task.TaskId, version = task.Version, readFullTask = true }, task.Version);
-        var result = Ok(brief, task.Version);
-        var recentData = Recent(task);
-        var recent = Ok(recentData, task.Version);
+        if (result is null) return Error(PayloadTooLarge, new { taskId = task.TaskId, version = task.Version, readFullTask = true }, task.Version);
+        var recent = Ok(Recent(task), task.Version);
+        var recentBytes = System.Text.Encoding.UTF8.GetByteCount(recent.DataJson);
+        var briefBytes = System.Text.Encoding.UTF8.GetByteCount(result.DataJson);
         // A task already smaller than its navigation metadata needs no projection at all.
-        var selected = FitsWire(recent, maximumBytes) && ByteSize(recentData) <= ByteSize(brief) ? recent : result;
+        var useRecent = recentBytes <= briefBytes && FitsWire(recent, maximumBytes);
+        var selected = useRecent ? recent : result;
         return selected with
         {
-            ProjectionSourceBytes = System.Text.Encoding.UTF8.GetByteCount(recent.DataJson),
-            ProjectionReplyBytes = System.Text.Encoding.UTF8.GetByteCount(selected.DataJson)
+            ProjectionSourceBytes = recentBytes,
+            ProjectionReplyBytes = useRecent ? recentBytes : briefBytes
         };
     }
 

@@ -400,8 +400,9 @@ public static class ClaudeWaiter
             if (JsonNode.Parse(text) is not JsonObject root || root["pid"] is not JsonValue pid || !pid.TryGetValue<int>(out var id) || id <= 0 ||
                 root["startedAt"] is not JsonValue started || !started.TryGetValue<string>(out var startedText) ||
                 !DateTime.TryParse(startedText, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var startedAt)) return null;
-            using var process = Process.GetProcessById(id);
-            return !process.HasExited && (process.StartTime.ToUniversalTime() - startedAt.ToUniversalTime()).Duration() < StartTolerance ? id : null;
+            if (!Process.TryGetProcessById(id, out var process)) return null;
+            using (process)
+                return !process.HasExited && (process.StartTime.ToUniversalTime() - startedAt.ToUniversalTime()).Duration() < StartTolerance ? id : null;
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or FormatException) { return null; }
     }

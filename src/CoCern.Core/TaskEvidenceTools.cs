@@ -70,7 +70,7 @@ internal sealed class TaskEvidenceTools(ISourceEvidenceReader? reader)
 
     private async Task<RelayReply> CompareAsync(string repo, JsonObject data, JsonObject args, CancellationToken budget, CancellationToken ct)
     {
-        var sets = new List<(string Id, GitChangedPaths Diff)>();
+        var sets = new List<(string Id, HashSet<string> Paths, bool Truncated)>();
         var unavailable = new List<string>();
         foreach (var range in data["ranges"]!.AsArray())
         {
@@ -82,7 +82,7 @@ internal sealed class TaskEvidenceTools(ISourceEvidenceReader? reader)
                     var diff = await reader.ChangesAsync(repo, Field(range, "baseCommit")!, Field(range, "commit"), Field(range, "branch"), budget);
                     if (diff.Available)
                     {
-                        sets.Add((id, diff));
+                        sets.Add((id, new HashSet<string>(diff.Paths, StringComparer.Ordinal), diff.Truncated));
                         continue;
                     }
                 }
@@ -92,18 +92,34 @@ internal sealed class TaskEvidenceTools(ISourceEvidenceReader? reader)
         }
         ct.ThrowIfCancellationRequested();
         var pairs = new List<JsonObject>();
+        const int exampleLimit = 5;
+        List<string> examples = [with(capacity: exampleLimit)];
         for (var i = 0; i < sets.Count; i++)
         {
-            var (left, first) = sets[i];
-            foreach (var (right, second) in sets.Skip(i + 1))
+            var first = sets[i];
+            for (var j = i + 1; j < sets.Count; j++)
             {
-                var common = first.Paths.Intersect(second.Paths, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-                if (common.Length == 0) continue;
+                var second = sets[j];
+                var (smaller, larger) = first.Paths.Count <= second.Paths.Count
+                    ? (first.Paths, second.Paths) : (second.Paths, first.Paths);
+                examples.Clear();
+                var shared = 0;
+                foreach (var path in smaller)
+                {
+                    if (!larger.Contains(path)) continue;
+                    shared++;
+                    // Count every match but retain only the first five in ordinal order.
+                    if (examples.Count == exampleLimit && string.CompareOrdinal(path, examples[^1]) >= 0) continue;
+                    if (examples.Count == exampleLimit) examples.RemoveAt(exampleLimit - 1);
+                    examples.Insert(~examples.BinarySearch(path, StringComparer.Ordinal), path);
+                }
+                if (shared == 0) continue;
+                var paths = new JsonArray();
+                foreach (var path in examples) paths.Add(path);
                 pairs.Add(new JsonObject
                 {
-                    ["taskId"] = left, ["otherTaskId"] = right, ["shared"] = common.Length,
-                    ["paths"] = new JsonArray(common.Take(5).Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
-                    ["partial"] = first.Truncated || second.Truncated
+                    ["taskId"] = first.Id, ["otherTaskId"] = second.Id, ["shared"] = shared,
+                    ["paths"] = paths, ["partial"] = first.Truncated || second.Truncated
                 });
             }
         }
@@ -113,7 +129,7 @@ internal sealed class TaskEvidenceTools(ISourceEvidenceReader? reader)
         result["summary"] = System.Text.Json.JsonSerializer.SerializeToNode(new
         {
             active = data["active"], eligible = data["eligible"], compared = sets.Count, unavailable,
-            incomplete = sets.Where(x => x.Diff.Truncated).Select(x => x.Id)
+            incomplete = sets.Where(x => x.Truncated).Select(x => x.Id)
         });
         return page with { DataJson = result.ToJsonString() };
     }

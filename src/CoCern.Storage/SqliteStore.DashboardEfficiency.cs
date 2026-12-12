@@ -80,7 +80,7 @@ public sealed partial class SqliteStore
         var sessionRows = rows.Where(row => !string.IsNullOrEmpty(row.SessionId))
             .GroupBy(row => (row.RepositoryId, row.SessionId)).ToArray();
         var hours = sessionRows.Length * (to - from).TotalHours;
-        var gaps = new List<double>();
+        List<double> gaps = [with(capacity: sessionRows.Sum(static session => session.Count() - 1))];
         foreach (var session in sessionRows)
         {
             long? previous = null;

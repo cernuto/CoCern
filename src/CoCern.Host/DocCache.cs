@@ -230,7 +230,7 @@ internal class GitCli
 internal sealed class DocGit(GitCli git, DocRepository repository)
 {
     /// <summary>Regular files only: a symlink (120000) or a submodule (160000) is never indexed.</summary>
-    private static bool Regular(string mode) => mode is "100644" or "100755";
+    private static bool Regular(ReadOnlySpan<char> mode) => mode is "100644" or "100755";
 
     private static readonly Regex Sha = new("^[0-9a-f]{40}([0-9a-f]{24})?$", RegexOptions.CultureInvariant);
 
@@ -260,8 +260,18 @@ internal sealed class DocGit(GitCli git, DocRepository repository)
         var result = await git.RunAsync(repository.ClonePath, ["ls-tree", "-r", "-z", "--full-tree", commit], RelayLimits.MaxDocGitListingBytes, null, cancellationToken);
         if (result.ExitCode != 0) throw new DocSyncException(DocSyncError.Failed, "git ls-tree failed: " + (result.Truncated ? "the listing is too long" : result.Error));
         // "<mode> <type> <object>\t<path>"
-        return result.Text.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split('\t', 2)).Where(parts => parts.Length == 2)
-            .Select(parts => (parts[1], Regular(parts[0].Split(' ')[0]))).ToArray();
+        var listing = result.Text.AsSpan();
+        var files = new List<(string, bool)>();
+        foreach (var range in listing.Split('\0'))
+        {
+            var line = listing[range];
+            var tab = line.IndexOf('\t');
+            if (tab < 0) continue;
+            var header = line[..tab];
+            var space = header.IndexOf(' ');
+            files.Add((line[(tab + 1)..].ToString(), Regular(space < 0 ? header : header[..space])));
+        }
+        return files;
     }
 
     /// <summary>
@@ -273,14 +283,24 @@ internal sealed class DocGit(GitCli git, DocRepository repository)
         var result = await git.RunAsync(repository.ClonePath, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-textconv", from, to, "--", .. repository.Pathspecs], RelayLimits.MaxDocGitListingBytes, null, cancellationToken);
         if (result.ExitCode != 0) throw new DocSyncException(DocSyncError.Failed, "git diff failed: " + (result.Truncated ? "the listing is too long" : result.Error));
         // ":<old mode> <new mode> <old object> <new object> <status>\0<path>\0"
-        var fields = result.Text.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var listing = result.Text.AsSpan();
+        ReadOnlySpan<char> header = default;
+        Span<Range> fields = stackalloc Range[6];
         var changes = new List<(string, bool, bool)>();
-        for (var i = 0; i + 1 < fields.Length; i += 2)
+        foreach (var range in listing.Split('\0'))
         {
-            var header = fields[i].TrimStart(':').Split(' ');
-            if (header.Length < 5) continue;
-            var present = header[4] != "D";
-            changes.Add((fields[i + 1], present, present && Regular(header[1])));
+            var field = listing[range];
+            if (field.IsEmpty) continue;
+            if (header.IsEmpty)
+            {
+                header = field;
+                continue;
+            }
+            var metadata = header.TrimStart(':');
+            header = default;
+            if (metadata.Split(fields, ' ') < 5) continue;
+            var present = metadata[fields[4]] is not "D";
+            changes.Add((field.ToString(), present, present && Regular(metadata[fields[1]])));
         }
         return changes;
     }

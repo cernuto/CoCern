@@ -90,21 +90,43 @@ internal static class TaskInsights
 
     private static string? Clip(string? value) => value?.Length > 240 ? value[..240] + "…" : value;
 
+    private readonly record struct Outcomes(string? FirstTask, bool MultipleTasks, bool Passed, bool Failed)
+    {
+        public bool Disputed => MultipleTasks && Passed && Failed;
+
+        public Outcomes Include(string task, string result) =>
+            new(FirstTask ?? task, MultipleTasks || FirstTask is not null && FirstTask != task,
+                Passed || result == "passed", Failed || result == "failed");
+    }
+
     private static RelayReply Children(BoardState board, string parent, JsonObject args)
     {
         var children = board.Tasks.Where(t => ParentOf(board, t) == parent)
             .OrderBy(t => t.TaskId, StringComparer.Ordinal).ToArray();
-        var criteria = children.SelectMany(t => Criteria(t).Select(c => (Task: t.TaskId, Criterion: c))).ToArray();
-        // Only compare explicit outcomes for the same question across different children.
-        var disputed = criteria.Where(x => String(x.Criterion["result"]) is "passed" or "failed")
-            .GroupBy(x => String(x.Criterion["description"])?.Trim(), StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Select(x => x.Task).Distinct().Count() > 1 && g.Select(x => String(x.Criterion["result"])).Distinct().Count() > 1)
-            .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var outcomes = new Dictionary<string, Outcomes>(StringComparer.OrdinalIgnoreCase);
+        // Missing descriptions form their own group, distinct from empty text.
+        var missing = default(Outcomes);
+        var openCriteria = 0;
+        foreach (var child in children)
+        {
+            foreach (var item in Criteria(child))
+            {
+                if (NeedsReview(item)) openCriteria++;
+                var result = String(item["result"]);
+                if (result is not ("passed" or "failed")) continue;
+                if (String(item["description"])?.Trim() is { } description)
+                    outcomes[description] = outcomes.GetValueOrDefault(description).Include(child.TaskId, result);
+                else
+                    missing = missing.Include(child.TaskId, result);
+            }
+        }
+        bool Disputed(JsonObject item) => String(item["description"])?.Trim() is { } description
+            ? outcomes.GetValueOrDefault(description).Disputed : missing.Disputed;
         var rows = children.Select(task =>
         {
             var result = Digest(board, task);
             var items = Criteria(task).ToArray();
-            var issue = items.FirstOrDefault(c => disputed.Contains(String(c["description"])?.Trim()));
+            var issue = items.FirstOrDefault(Disputed);
             var open = items.FirstOrDefault(NeedsReview);
             result["disagreement"] = Clip(String(issue?["description"]));
             result["openQuestion"] = Clip(String(open?["description"]));
@@ -116,7 +138,7 @@ internal static class TaskInsights
         return WithSummary(board, Page(rows, args), new JsonObject
         {
             ["completed"] = children.Count(TaskArchiving.IsFinished), ["blocked"] = children.Count(t => t.Workflow?.State == "blocked"),
-            ["openCriteria"] = criteria.Count(x => NeedsReview(x.Criterion)), ["disputedCriteria"] = disputed.Count
+            ["openCriteria"] = openCriteria, ["disputedCriteria"] = outcomes.Values.Count(o => o.Disputed) + (missing.Disputed ? 1 : 0)
         });
     }
 

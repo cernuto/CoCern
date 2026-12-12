@@ -66,8 +66,7 @@ public static class McpReadResults
         if (OutputSchema(tool) is null) return SessionContextMcp.WithLink(tool, ok, dataJson, Plain(ok, text));
         try
         {
-            using var document = JsonDocument.Parse(dataJson);
-            return Present(new(ok, code, document.RootElement.Clone(), version), text, "dataJson", "json");
+            return Present(new(ok, code, JsonElement.Parse(dataJson), version), text, "dataJson", "json");
         }
         catch (JsonException)
         {

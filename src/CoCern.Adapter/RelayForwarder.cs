@@ -328,7 +328,7 @@ public sealed class RelayForwarder(HttpClient client, AdapterOptions options, st
             if (bytes.Length > MaxResponseBytes) return new(false, ResponseTooLarge);
         }
 
-        using var document = JsonDocument.Parse(bytes.ToArray());
+        using var document = JsonDocument.Parse(bytes.GetBuffer().AsMemory(0, (int)bytes.Length));
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("ok", out var ok) || ok.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
@@ -339,7 +339,6 @@ public sealed class RelayForwarder(HttpClient client, AdapterOptions options, st
         var codeText = code.GetString()!;
         if (codeText.Length is < 1 or > 100 || codeText.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '_' and not '-' and not '.'))
             return new(false, "invalid_hub_reply");
-        using var data = JsonDocument.Parse(dataJson.GetString()!);
-        return new(ok.GetBoolean(), codeText, data.RootElement.Clone(), number);
+        return new(ok.GetBoolean(), codeText, JsonElement.Parse(dataJson.GetString()!), number);
     }
 }

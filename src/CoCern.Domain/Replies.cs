@@ -19,7 +19,56 @@ public static class Replies
     /// </summary>
     public static RelayReply Malformed(IReadOnlyList<string> fields) => Error(RelayErrorCodes.MalformedEffect, new { fields });
 
-    public static bool FitsWire(RelayReply reply, int maxBytes = RelayLimits.MaxPayloadBytes) => JsonSerializer.SerializeToUtf8Bytes(reply).Length <= maxBytes;
+    public static bool FitsWire(RelayReply reply, int maxBytes = RelayLimits.MaxPayloadBytes) =>
+        WireSize.Measure(reply) <= maxBytes;
+
+    // Serialize with the real envelope contract, including escaping of the embedded DataJson.
+    // Only the byte count survives. Each synchronous measurement exclusively owns its writer.
+    private sealed class WireSize : System.Buffers.IBufferWriter<byte>
+    {
+        [ThreadStatic] private static WireSize? cached;
+        private readonly Utf8JsonWriter writer;
+        private byte[]? scratch;
+
+        private WireSize() => writer = new Utf8JsonWriter(this);
+
+        internal static long Measure(RelayReply reply)
+        {
+            var counter = cached ?? new WireSize();
+            cached = null;
+            try
+            {
+                JsonSerializer.Serialize(counter.writer, reply);
+                counter.writer.Flush();
+                return counter.writer.BytesCommitted;
+            }
+            finally
+            {
+                counter.writer.Reset();
+                counter.Release();
+                cached = counter;
+            }
+        }
+
+        public void Advance(int count) { } // Utf8JsonWriter tracks committed bytes.
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            if (scratch is null || scratch.Length < sizeHint)
+            {
+                Release();
+                scratch = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Max(1, sizeHint));
+            }
+            return scratch;
+        }
+
+        private void Release()
+        {
+            if (scratch is null) return;
+            System.Buffers.ArrayPool<byte>.Shared.Return(scratch, clearArray: true);
+            scratch = null;
+        }
+    }
 
     public static RelayReply BoundWire(RelayReply reply, int maxBytes = RelayLimits.MaxPayloadBytes)
     {
@@ -56,14 +105,21 @@ public static class Replies
         var offset = (int)Math.Clamp(Number(args, "cursor"), 0, RelayLimits.MaxRecords);
         var limit = (int)Math.Clamp(Number(args, "limit", RelayLimits.DefaultPageSize), 1, RelayLimits.MaxPageSize);
         var all = source.ToArray();
-        var items = all.Skip(offset).Take(args.ContainsKey("partOffset") ? 1 : limit).Select(x => x.DeepClone()).ToList();
+        var readPart = args.ContainsKey("partOffset");
+        var items = all.Skip(offset).Take(readPart ? 1 : limit).Select(x => x.DeepClone()).ToList();
         RelayReply Reply(List<JsonNode> page)
         {
             var more = offset + page.Count < all.Length;
             return Ok(new { items = page, nextCursor = more ? (int?)(offset + page.Count) : null, truncated = more, total = all.Length });
         }
-        while (items.Count > 1 && !FitsWire(Reply(items), RelayLimits.AggregateReplyBytes)) items.RemoveAt(items.Count - 1);
-        if (items.Count == 1 && (args.ContainsKey("partOffset") || !FitsWire(Reply(items), RelayLimits.AggregateReplyBytes)))
+        while (items.Count > 0 && !readPart)
+        {
+            var candidate = Reply(items);
+            if (FitsWire(candidate, RelayLimits.AggregateReplyBytes)) return candidate;
+            if (items.Count == 1) break;
+            items.RemoveAt(items.Count - 1);
+        }
+        if (items.Count == 1)
             items[0] = Piece(items[0], Number(args, "partOffset"), piece => FitsWire(Reply([piece]), RelayLimits.AggregateReplyBytes));
         return Reply(items);
     }

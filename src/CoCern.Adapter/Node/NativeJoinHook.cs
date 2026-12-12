@@ -817,8 +817,7 @@ internal sealed class NativeRegistration
         var count = BinaryPrimitives.ReadInt32BigEndian(prefix);
         if (count is <= 0 or > MaximumFrameBytes) throw new IOException("Invalid native registration frame bound.");
         var bytes = new byte[count]; await stream.ReadExactlyAsync(bytes, ct);
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 3 });
-        return document.RootElement.Clone();
+        return JsonElement.Parse(bytes, new JsonDocumentOptions { MaxDepth = 3 });
     }
 
     private static async Task WriteFrameAsync(Stream stream, JsonElement frame, CancellationToken ct)

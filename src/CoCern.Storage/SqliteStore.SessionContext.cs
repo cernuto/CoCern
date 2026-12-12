@@ -57,24 +57,29 @@ public sealed partial class SqliteStore : ISessionContextCatalog
 
     public async Task<RelayReply> ReadSessionContextsAsync(string repositoryId, string? taskId, string? cursor, int limit, CancellationToken cancellationToken = default)
     {
+        long revision;
+        string incarnation;
+        ITokenCounter? tokens;
+        var offset = 0;
+        List<(string Id, long Revision, string Title, string Summary, string TaskIds, string UpdatedAt)> rows;
         await _gate.WaitAsync(cancellationToken);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            long revision;
+            incarnation = IncarnationId;
+            tokens = TokenCounter;
             using (var version = Command("SELECT revision FROM session_context_catalog_revision WHERE repository_id=$repo;"))
             {
                 version.Parameters.AddWithValue("$repo", repositoryId);
                 revision = version.ExecuteScalar() is long stored ? stored : 0;
             }
-            var offset = 0;
             if (!string.IsNullOrEmpty(cursor))
             {
                 try
                 {
                     if (cursor.Length > 2048) return Error(RelayErrorCodes.InvalidArguments);
                     var old = JsonSerializer.Deserialize<ContextCursor>(Convert.FromBase64String(cursor));
-                    if (old is null || old.Repository != repositoryId || old.Task != (taskId ?? "") || old.Incarnation != IncarnationId || old.Revision != revision || old.Offset < 0)
+                    if (old is null || old.Repository != repositoryId || old.Task != (taskId ?? "") || old.Incarnation != incarnation || old.Revision != revision || old.Offset < 0)
                         return Error(SessionContextLimits.ListRestartRequired);
                     offset = old.Offset;
                 }
@@ -89,37 +94,40 @@ public sealed partial class SqliteStore : ISessionContextCatalog
                 """);
             command.Parameters.AddWithValue("$repo", repositoryId); command.Parameters.AddWithValue("$task", taskId ?? "");
             command.Parameters.AddWithValue("$limit", limit + 1); command.Parameters.AddWithValue("$offset", offset);
-            var rows = new List<JsonObject>();
-            using (var reader = await command.ExecuteReaderAsync(cancellationToken))
-                while (await reader.ReadAsync(cancellationToken))
-                {
-                    var summary = reader.GetString(3);
-                    rows.Add(new JsonObject
-                    {
-                        ["contextId"] = reader.GetString(0), ["revision"] = reader.GetInt64(1), ["title"] = reader.GetString(2),
-                        ["summary"] = summary[..Math.Min(summary.Length, 160)], ["taskIds"] = JsonNode.Parse(reader.GetString(4)), ["updatedAt"] = reader.GetString(5),
-                        ["uri"] = SessionContextResourceUri.ManifestUri(repositoryId, reader.GetString(0))
-                    });
-                }
-            var items = new JsonArray();
-            var result = new JsonObject { ["items"] = items, ["catalogRevision"] = revision };
-            for (var n = 0; n < Math.Min(rows.Count, limit); n++)
-            {
-                items.Add(rows[n]);
-                result["nextCursor"] = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new ContextCursor(repositoryId, taskId ?? "", IncarnationId, revision, offset + items.Count)));
-                var json = result.ToJsonString();
-                if (Encoding.UTF8.GetByteCount(json) > SessionContextLimits.ReplyBytes - 512 || TokenCounter is { } tokens && tokens.Count(json) > SessionContextLimits.ReplyTokens - 300)
-                { items.RemoveAt(items.Count - 1); break; }
-            }
-            if (items.Count == 0 && rows.Count > 0) return Error(SessionContextLimits.BudgetExceeded);
-            if (items.Count < rows.Count)
-            {
-                result["nextCursor"] = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new ContextCursor(repositoryId, taskId ?? "", IncarnationId, revision, offset + items.Count)));
-                result["truncated"] = true;
-            }
-            else result.Remove("nextCursor");
-            return Ok(result);
+            rows = [with(capacity: limit + 1)];
+            using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                rows.Add((reader.GetString(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5)));
         }
         finally { _gate.Release(); }
+
+        // Format and count tokens from the captured catalog revision without holding the SQLite gate.
+        var items = new JsonArray();
+        var result = new JsonObject { ["items"] = items, ["catalogRevision"] = revision };
+        string? acceptedCursor = null;
+        for (var n = 0; n < Math.Min(rows.Count, limit); n++)
+        {
+            var row = rows[n];
+            items.Add(new JsonObject
+            {
+                ["contextId"] = row.Id, ["revision"] = row.Revision, ["title"] = row.Title,
+                ["summary"] = row.Summary[..Math.Min(row.Summary.Length, 160)], ["taskIds"] = JsonNode.Parse(row.TaskIds), ["updatedAt"] = row.UpdatedAt,
+                ["uri"] = SessionContextResourceUri.ManifestUri(repositoryId, row.Id)
+            });
+            var next = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new ContextCursor(repositoryId, taskId ?? "", incarnation, revision, offset + items.Count)));
+            result["nextCursor"] = next;
+            var json = result.ToJsonString();
+            if (Encoding.UTF8.GetByteCount(json) > SessionContextLimits.ReplyBytes - 512 || tokens is not null && tokens.Count(json) > SessionContextLimits.ReplyTokens - 300)
+            { items.RemoveAt(items.Count - 1); break; }
+            acceptedCursor = next;
+        }
+        if (items.Count == 0 && rows.Count > 0) return Error(SessionContextLimits.BudgetExceeded);
+        if (items.Count < rows.Count)
+        {
+            result["nextCursor"] = acceptedCursor;
+            result["truncated"] = true;
+        }
+        else result.Remove("nextCursor");
+        return Ok(result);
     }
 }
