@@ -25,7 +25,8 @@ Give every chat the same picture of the work: what is ready, who has claimed it,
 | --- | --- |
 | Split work across several chats | A task board with priorities, dependencies and advisory claims. |
 | Keep Claude and Codex in touch | Direct messages and task context across connected apps and PCs. |
-| Find the work that needs attention | Waiting-on-you notices, session inspection and live tool traffic. |
+| Find work that needs attention | Waiting-on-you notices, grouped failures and suggestions for stalled tasks. |
+| Pick up an interrupted task | A recovery brief, a filterable timeline and a record of each checkout handoff. |
 | Reuse repository knowledge | Searchable sections from committed Markdown, text and OpenAPI files. |
 | Understand coordination overhead | Snapshot reports for tool calls, token estimates, blocked time and claim conflicts. |
 
@@ -83,14 +84,24 @@ Run one hub on your PC and connect the apps you use. Add other PCs when you need
 - **Standing rules.** A board's approved instructions and active grants, delivered at session open and again only when the revision changes. Pending proposals deliver nothing; approve or dismiss them on the dashboard.
 - **Search.** Tasks, notes and messages, by keyword (SQLite full-text search).
 - **Document cache.** Your repositories' docs (Markdown, text, OpenAPI), searchable by section: configured repositories and Git clones discovered under the configured roots, within depth and capacity limits. Registered chat checkouts can also be discovered when they are under those roots. Each repository's docs are one Lucene.Net index, kept in memory by an Orleans grain: built at the first search, ranked with BM25, patched by each sync, and eligible for idle deactivation after 30 minutes by default. Reading a section loads only that file. Synced from git commits, never your working tree, so a chat reads another repository's docs without its checkout (`doc_search` with `repository`; no `query` lists the repositories), while Grep stays fresher for its own. Indexing reads paths available to the hub; joining a PC does not automatically make its local files available for document indexing.
-- **DuckDB analytics.** By default, the hub snapshots the board and activity into DuckDB every hour. Administrator queries read that separate snapshot; creating it reads the live SQLite database. Sixteen snapshot reports cover delegation and standing instruction outcomes, tokens and calls per task, blocked time, repeated claim refusals, board-read rule follow-up, noisy tools and usage coverage; a separate Test effort report reads a precomputed file. Token estimates describe MCP traffic, not model billing. Noisiest tools separates reported model-facing calls from background readers; older unmarked calls stay unknown. Configured anomaly checks can notify managers when their thresholds and minimum sample counts are met; the default growth threshold is twice the baseline.
+- **DuckDB analytics.** By default, the hub snapshots the board and activity into DuckDB every hour. Administrator queries read that separate snapshot; creating it reads the live SQLite database. Snapshot reports cover delegation and standing instruction outcomes, tokens and calls per task, blocked time, repeated claim refusals, board-read rule follow-up, noisy tools and usage coverage; a separate Test effort report reads a precomputed file. Token estimates describe MCP traffic, not model billing. Noisiest tools separates reported model-facing calls from background readers; older unmarked calls stay unknown. Configured anomaly checks can notify managers when their thresholds and minimum sample counts are met; the default growth threshold is twice the baseline.
 - **Live dashboard.** Sessions, requests, logs and rules in the browser, plus one-click setup.
 
 </details>
 
 ## Investigate a change
 
-On **Tasks**, look up a commit, file or line to find related work, check for shared changed files and expand a parent task to summarize its assignments. Reports separate Git checks from worker assessments. Saved knowledge can flag changed source and decisions due for another look. See [checking evidence and tracing work](docs/reference.md#checking-evidence-and-tracing-work).
+On **Tasks**, look up a commit, file or line to find related work. Check for shared changed files and expand a parent task to compare its assignments. A Git reference can confirm a location. Read the cited lines to decide whether they support the worker's conclusion. [Check evidence and trace work](docs/reference.md#checking-evidence-and-tracing-work) or [set a reminder to revisit a decision](docs/reference.md#retained-evidence-and-decision-reminders).
+
+## Recover interrupted work
+
+1. Open **Efficiency → Incidents and recovery** to find repeated failures or activity without a task update. Check the current task before acting. A delayed retry can make an old blocker appear active again.
+2. On **Tasks**, expand the task and open **Recovery brief**. Use **Show timeline** to trace what happened. Check unresolved actions and compare the full handoff with the receiving checkout before resuming.
+3. If someone else needs to take over, compare available chats, verify access and follow the usual claim process. Suggestions never transfer a claim. After completion, the operator can record corrections separately from the worker's report.
+
+For a recurring problem, open **Analytics → Investigate task history**. Compare tasks or claim generations and try different thresholds against the hourly snapshot. Replay leaves the live board unchanged.
+
+See [timeline and recovery](docs/reference.md#timeline-and-recovery), [outcomes and assignments](docs/reference.md#task-outcomes-and-assignment-suggestions) and [incident interpretation](docs/reference.md#incidents-and-recovery).
 
 ## Keep coordination overhead small
 
@@ -231,17 +242,17 @@ The **Database** page can schedule a full coordination reset for the next hub re
 | Page | Shows |
 | --- | --- |
 | Overview | Machines and sessions, live traffic and recent logs. |
-| Tasks | Live task state, latest owner-chat turn, unfinished actions and decision delivery. Expand a row to inspect checkout handoffs, acceptance evidence and review history. |
-| Efficiency | Live traffic, watcher cadence, task-brief/excerpt savings and the saved baseline. |
+| Tasks | Live task state, decisions, unfinished actions, timeline, checkout handoffs, evidence, review history, assignment suggestions and operator assessments. |
+| Efficiency | Recent incidents, recovery suggestions, live traffic, watcher cadence, reply savings and the saved baseline. |
 | Retained context | Browse and search saved collections, then open exact entry versions. |
 | Sessions | Each session in detail. **Close idle sessions** closes eligible idle chats; the automatic idle limit is 24 hours by default, unread mail can hold a chat for up to 7 days, and unresolved actions normally keep it open. Closing by label skips chats active in about the last 70 minutes. **Close session** closes one, optionally forcing it past unresolved actions. |
-| Analytics | Sixteen reports for one repository from the hourly snapshot, including trends over 1–14 days and board-read behavior before and after a rule reaches a session. A **Test effort** card opens a page of test minutes, pointless runs, tests added and deleted and costly tests, each marked measured or estimate. |
+| Analytics | Hourly reports for one repository over 1–14 days. Investigate repeated failures, compare tasks and replay policy thresholds. **Test effort** separately shows measured or estimated test costs. |
 | Database | Allocated size, table row counts and a cancellable reset for the next restart. |
 | Logs | Recent hub events, with level and text search filters and a filter for successful routine HTTP requests. |
 | Manager | Recorded manager selection, repository dispatch controls and a per-board brief covering changes since this viewer's last visit on this browser. |
 | Standing | Each board's instructions, grants, proposals and orders, token use, and Approve / Dismiss / Remove controls for the exact board. |
 | Documents | Each repository's documents, with their search and read counts. |
-| Connect | Add CoCern to apps here and on other PCs. |
+| Connect | Connect apps and PCs. On the hub PC, [download a support report](docs/reference.md#support-report) from Connection diagnostics. |
 
 The interaction map displays message metadata rather than private message bodies. Connection readiness preflights do not join a chat; its session is managed through its client. Standing proposals never expire from age or session closure; dismiss obsolete proposals manually. Without approved instructions or active grants, standing adds no instruction or grant content to replies. Expired grants remain visible but inactive, and a grant's scoped authority never overrides client permissions.
 
@@ -272,9 +283,11 @@ Every setting: [Reference](docs/reference.md#settings).
 - **One hub per database.** Don't put `data/` on a shared drive.
 - **Apps connected with an earlier version** may have a stale address or certificate pin. Use **Connect** to update this hub's entry, then reconnect its MCP server. Local loopback HTTP and pinned HTTPS connections are handled separately.
 - **Adapter and node error lines hide known secrets.** A token, join code, machine credential or native binding secret the process holds is replaced with `[secret removed]` where a raw error message is written. The hub's own logs are not covered.
-- **The local bootstrap token is an administrator token.** Hiding administrator tools does not downgrade that credential. Protect the token file and use an appropriately restricted credential for untrusted clients; per-chat profiles do not grant authority beyond their credential. See the [Reference](docs/reference.md#clients-and-tokens).
+- **The local bootstrap token is an administrator token.** Use a private data directory before running `scripts/Start-CoCern.ps1`. The script writes a new token before restricting file permissions. Hiding administrator tools does not downgrade the credential. Use a restricted credential for untrusted clients. Per-chat profiles cannot grant additional authority. See [Clients and tokens](docs/reference.md#clients-and-tokens).
 
 ## Development
+
+The [solution review at `9fa2247`](docs/reviews/2026-12-11-solution-review.md) records open issues, recommended fixes and the limits of the checks performed on that revision.
 
 Starting the `CoCern.Host` Visual Studio debug profile snapshots the adapter from the active build configuration into `artifacts/development-adapter/versions/<content hash>`. Changed binaries get a new immutable folder; unchanged binaries reuse their folder. Every debug start requests a fresh MCP backend connection after existing calls finish. The stable development launcher keeps Codex attached and refreshes its tool metadata, including current server guidance in the `session_open` description. A crashed backend also reconnects automatically, without replaying failed calls.
 

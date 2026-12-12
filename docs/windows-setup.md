@@ -23,6 +23,8 @@ Examples:
 
 Binary updates are installed into immutable package folders. Existing `data` and `node` folders are retained. A corrupt package fails its manifest/hash/runtime checks before the current installation pointer changes. An unrelated hub already listening on the local address is left alone. An older host launched from this installation's own immutable package folders may be restarted to load an update; other installations and processes are retained.
 
+**Before running unattended setup**, check that all Join arguments are present and the Host repository ID is valid. Setup can select a verified package before rejecting invalid mode arguments. After a failed command, check the selected package and version with `--check` before using `--repair`.
+
 Setup prints its installed executable path under `%LOCALAPPDATA%\CoCern\packages` so you can run it again after removing the extracted download. Run that installed executable to open the same Host, Join and Repair menu.
 
 To add another PC, connect it to the hub’s LAN. On the hub, open **Connect → Add another PC** for the LAN address, certificate fingerprint and join code, then enter them in **Join another hub** on the second PC.

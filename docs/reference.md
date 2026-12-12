@@ -4,11 +4,11 @@ The technical details behind the [README](../README.md): every tool, rule, setti
 
 - [Tools](#tools)
 - [Calls](#calls)
-- [Tasks](#tasks): workflow, resources, stranded actions, archive
+- [Tasks](#tasks), [Git evidence](#checking-evidence-and-tracing-work), [recovery](#timeline-and-recovery) and [outcomes](#task-outcomes-and-assignment-suggestions)
 - [Attention](#attention)
 - [Standing, orders and search](#standing)
 - [Documents](#documents)
-- [Monitoring](#monitoring): activity, tokens, client turn, waiting on you, feedback, analytics
+- [Monitoring](#monitoring), [live incidents](#incidents-and-recovery), [analytics](#analytics) and [support reports](#support-report)
 - [Other PCs](#other-pcs): the node, setup, wake-ups, prompt hook
 - [Settings](#settings)
 - [Clients and tokens](#clients-and-tokens)
@@ -28,7 +28,7 @@ Admin tools need a token with `IsAdministrator`. A session's `role` grants nothi
 | `session_tool_settings_set` | admin | Set an exact open chat's tool profile under its settings revision, recording the direct human words. A profile never upgrades credential authority. See [per-chat settings](session-tool-settings.md). |
 | `worker_list` | worker | List reported worker state and freshness; use `chat_directory` to find a chat to message. |
 | `get_status` | worker | Repository and session status, including blockers and uncertain actions. A session-wide stop is included on the bounded cancellation page whenever present. An administrator's also has [`waitingOnYou`](#waiting-on-you). |
-| `task_get` | worker | One task, or the board. |
+| `task_get` | worker | Read a task or the board. Select [evidence or related work](#checking-evidence-and-tracing-work), a [timeline or recovery brief](#timeline-and-recovery) or [operator assessments](#task-outcomes-and-assignment-suggestions). |
 | `task_update` | worker | Create or update a task under `expectedVersion`. |
 | `task_claim` | worker | Claim a task and its resources together. |
 | `claim_acquire`, `claim_renew`, `claim_release` | worker | Claim, renew or release one resource. |
@@ -163,6 +163,8 @@ A uses `session_context_put` for that patch. Session B uses its own connection a
 
 For one task, start with `taskId` and `section: "brief"`. A brief keeps current identity, versions, ownership, claim resources, workflow and unresolved actions, while replacing history with counts and section references. Required groups are included whole or omitted with `complete: false` and exact section names in `detailFetchRequired`; read those sections before accepting the task. Add the required `section` to the common `refs` arguments. Goals, criteria, action fences and code are never paraphrased or shortened. If the existing default task reply is already smaller, the brief read returns it unchanged. Default reads and exact section reads remain available for live and archived tasks.
 
+Request `reviewHistory` and `outcomes` explicitly when you need those records. The default read can include enough history to trigger a compact response. That response may omit the link to `outcomes` even when assessments exist.
+
 **Reporting actions.** Every `action_report` names the positive `attempt` returned by `action_begin` or the action read from `task_get`, including recovery and restoration reports. Do not guess the attempt or replay a report under a replacement session. On `VersionConflict`, reread the task and reconcile the prior request before submitting a changed mutation with a new request ID.
 
 ### Workflow
@@ -194,7 +196,8 @@ Add `workflow` to `task_update`:
 ```
 
 - `state` is `ready`, `blocked` (needs a blocker) or `completed` (every criterion `passed` with an `evidenceRef`).
-- Blocker kinds: `coordinator_hold`, `provider_rejection`, `human_decision` (only a person's answer clears it; see [Waiting on you](#waiting-on-you)), `tool_unavailable`, `resource_busy`, `missing_fixture`, `prerequisite`, `other`. Going back from `blocked` to `ready` needs `recheckEvidenceRef`.
+- Blocker kinds include `coordinator_hold`, `provider_rejection`, `human_decision`, `tool_unavailable`, `resource_busy`, `missing_fixture`, `prerequisite` and `other`. Moving from `blocked` to `ready` requires `recheckEvidenceRef`.
+- Keep a `human_decision` blocker until the person answers. Record the answer before replacing the workflow. An update can remove a question without checking for an answer, so a missing [Waiting on you](#waiting-on-you) row does not establish approval.
 - `includeNextWork: true` returns a `nextWork` offer. It reserves nothing; claim it with `task_claim`. Tasks are offered only when their `dependsOn` tasks are completed, highest `priority` first, then those whose resources are free.
 - `task_claim` and `action_begin` refuse a task with an unfinished dependency: `DependenciesIncomplete` (409), listing them in `dependsOn`.
 - `workflow.reviewAuthorClient` (`codex` or `claude`) optionally records the author's client on a review task. It is information only: any session may claim and complete a review, whatever its client and whether or not it reviewed an earlier round. Complete each review round under your active task claim. After fixes, reopen the same task for another review of the full diff. The task retains the most recent reviewer's session for the Manager.
@@ -215,6 +218,8 @@ To cite Git evidence, add `source` to a criterion with an `evidenceRef`. For exa
 
 The commit must match the pinned review revision when present. A path is optional for commit evidence. Use a repository-relative path with forward slashes and an optional one-based line or inclusive range. `reportedSupport` records a person's or agent's assessment (`supported`, `partial`, `unsupported` or `unchecked`). Git checks only whether the object, file and lines exist. A valid reference can still leave a question open. No check changes completion, grants or claims.
 
+Treat `sourceStatus`, `freshness` and `needsReview` as read-only results. Omit them when submitting a criterion. If the criterion has no `source`, ignore those fields even when they say `confirmed` or `current`. The API can echo caller-supplied values without performing a Git check.
+
 The Tasks page and `task_get` expose the same reports. Use the returned `nextCursor` for later pages. Board-wide comparisons and delegation cover tasks still on the board. Use review history by task ID for archived evidence.
 
 | Section | Arguments and result |
@@ -224,7 +229,7 @@ The Tasks page and `task_get` expose the same reports. Use the returned `nextCur
 | `conflicts` | Omit `taskId`. **Check file overlaps** compares up to 12 most recently updated unfinished tasks with a change range. Counts show coverage and missing or truncated comparisons. Results rank pairs by shared changed paths and list up to five paths per pair. A shared file is a coordination warning. Uncommitted edits are invisible. |
 | `delegation` | Supply the parent `taskId`. **Summarize delegated work** shows direct children, milestones, blockers, outstanding actions, an evidence preview and totals. Opposite passed and failed outcomes for matching criterion descriptions on different tasks flag disagreement. Read each child's `evidence` to investigate. |
 
-Record up to 32 full SHA strings in `workflow.commits` and the reason for the change in `workflow.rationale`. Include the final squash commit when applicable. Preserve these fields when replacing the workflow. No Git message changes are needed. For an active working branch, set `workflow.changeSet` to `{"baseCommit":"<full SHA>","branch":"feature/retry"}`. Otherwise the comparison uses a pinned workflow base and head or the latest explicit review range. Reads use local Git objects only. Partial comparisons can miss overlaps, especially on large branches. Refresh the report after a branch advances.
+Record up to 32 full SHA strings in `workflow.commits` and the reason for the change in `workflow.rationale`. Include the final squash commit when applicable. Preserve these fields when replacing the workflow. No Git message changes are needed. For an active working branch, set `workflow.changeSet` to `{"baseCommit":"<full SHA>","branch":"feature/retry"}`. Otherwise the comparison uses a pinned workflow base and head or the latest explicit review range. Reads use local Git objects only. Partial comparisons can miss overlaps, especially on large branches. If a branch advances while paging through overlaps, restart from the first page. Each page resolves branch tips again, so a new commit can move a pair between pages without changing the board revision.
 
 ### Retained evidence and decision reminders
 
@@ -237,13 +242,19 @@ For a decision, add `"reopenIf":{"sourceChanged":true,"onOrAfter":"2027-01-15","
 On **Tasks**, expand a row and choose **Show timeline** or **Recovery brief**. An archived task's review lookup also offers these controls. Agents can read the same records through `task_get`.
 
 - `section: "timeline"` lists retained events newest first. Use `factKey` to restrict the page to `work`, `claim`, `action`, `message`, `review` or `handoff`. Follow `nextCursor` and restart on a changed task version. Expand an event for a preview and its source section. The task keeps up to 32 recent transitions within an 8,192-character JSON budget and marks eviction with `earlierTransitionsOmitted`. Existing action attempts, messages, reports, operator assessments and review findings follow their own retention limits. Older tasks can lack transition history.
-- `section: "checkpoint"` assembles the recovery brief from the last saved task state, including when a worker becomes unavailable before publishing a handoff. It highlights unresolved attempts before suggesting a next step and shows up to three of those attempts and three recent implementation revisions. The checkout is the worker's last explicit observation. Unreported local changes remain unknown. Review current task authority, all outstanding actions and the actual checkout before taking a claim. A checkpoint cannot assign work, confirm a handoff or resume execution.
+- `section: "checkpoint"` assembles a recovery brief from saved task state even if the worker never published a handoff. It shows up to three unresolved attempts and three recent implementation revisions. Reading it cannot assign work, confirm a handoff or resume execution.
+
+**Before resuming**, read the current task and all unresolved actions. Open `section: "handoff"` if a handoff exists. The brief can show only the sender's revision even when the recipient reported a different checkout. Compare both observations with the actual checkout, including local edits. Confirm scope, authority and the current claim before continuing.
+
+**If release fails**, reread the claim and task before assigning a replacement. Near the task size limit, adding a timeline event can prevent release or session cleanup. Verify each affected claim. A failed release does not make the resource available.
 
 ### Task outcomes and assignment suggestions
 
 Workers can optionally set `workflow.reportedOutcome`. Use `completed` or `already_satisfied` on completion, `correctly_stopped`, `requires_clarification` or `failed` for blocked work, and `partial` or `incorrect_completion` on a ready or blocked task. Existing completion and evidence requirements still apply.
 
-On a completed task the signed-in operator can record an outcome, correction category and reason, or revise the assessment. Correction categories cover acceptance unchanged, minor corrections, significant rework, a reopened regression, a revert, abandonment or no assessment. A version check protects the current completion. Up to 32 assessments stay in `task_get` section `outcomes`, newest first. New commits alone imply no correction.
+On a completed task the signed-in operator can record or revise an outcome, correction category and reason. Categories cover acceptance unchanged, minor corrections, significant rework, a reopened regression, a revert, abandonment or no assessment. Read up to 32 assessments, newest first, with `task_get` section `outcomes`.
+
+The write checks the task version. If the target, criteria or commits later change while the task stays completed, an earlier assessment can still appear current and affect assignment suggestions. Compare it with the revised work and update the assessment when needed. After an uncertain save, reread `outcomes` before submitting another correction.
 
 Assignment suggestions on open tasks rank reachable repository chats with current wake evidence. They consider observed turns, active claims, related work by matching target or shared title terms, accepted work among assessed completions and unread messages. Counts reflect the current board and recorded worker identity. Older or archived work may be absent. The Manager still checks tools, device availability and permissions and chooses the assignment.
 
@@ -486,13 +497,31 @@ Fixed rules spot wasteful patterns. No AI runs in the hub.
 
 **Team rules.** When one tip rule fires for 5 different sessions in 7 days, the hub proposes its line as a standing line, from `cocern-hub`. Nothing changes until an administrator approves it.
 
+### Incidents and recovery
+
+Open **Efficiency → Incidents and recovery** for the most recent hour. The hub groups technical blockers, repeated or alternating failures and high measured relay traffic without a task update. It uses up to 10,000 eligible observations and shows up to 16 groups with example tasks. **Recheck** reads the latest sample, which can be cached for five seconds.
+
+Check the task's current state and [timeline](#timeline-and-recovery) before intervening. A retried request can repeat an older state in telemetry and make a blocker appear or disappear. The board remains the authority for ownership and status.
+
+Shadow recommendations compare proposed grouping, handoff or reassignment with later observations. A subsequent success or transfer does not establish what caused it. Unobserved outcomes remain pending. Suggestions never suppress messages, transfer claims or stop chats.
+
+### Support report
+
+On the hub PC, open **Connect → Connection diagnostics → Download support report**. The local JSON includes numeric versions, numbered machine observations, connection and wake counts, native readiness when available, failing trace stages, database measurements, the analytics snapshot time and suggested checks.
+
+The export selects fields to exclude free-form errors, usernames, machine names, paths, credentials, task content and messages. Inspect the file before sharing, including timing and counts that could identify activity. The [solution review](reviews/2026-12-11-solution-review.md) found no automated check covering the exported fields.
+
 ### Analytics
 
-**Investigate task history** reads the selected repository's completed snapshot. Compare two tasks or two claim generations on one task by board and task ID. A generation spans its first observed complete pickup until the next pickup, within the selected period. Missing history limits attribution. Failure analysis groups failed calls, reported technical blockers and failed or abandoned actions. Failed-call seconds cover measured call duration only. Policy replay lets you adjust the duplicate window, minimum failure count and elapsed time for a checkpoint suggestion. It shows matching examples without performing the suggested actions.
+Open **Analytics → Investigate task history** and check the selected repository, time window and snapshot timestamp. For a problem happening now, start with [live incidents](#incidents-and-recovery).
 
-**Live efficiency → Incidents and recovery** groups recent technical blockers, repeated failures, alternating failures and high measured relay traffic without a task update. The rolling hour uses up to 10,000 eligible observations and shows up to 16 groups with example tasks. Recheck reads the latest sample, which may be cached for five seconds. Shadow recommendations compare proposed grouping, handoff and reassignment against subsequent observations. A later success, transfer or handoff is a signal, not proof of cause. Unobserved outcomes remain pending. No suggestion suppresses messages, transfers claims or stops a chat.
+| Question | How to investigate |
+| --- | --- |
+| Which failures recur? | Group failed calls, reported technical blockers and failed or abandoned actions. Failed-call seconds measure call duration only. |
+| What changed after reassignment? | Compare two tasks by board and task ID, or compare two claim generations on one task. A generation runs from an observed complete pickup to the next pickup within the period. Missing history limits attribution. |
+| Would a different threshold have triggered a suggestion? | Adjust the duplicate window, minimum failure count and elapsed time for a checkpoint suggestion. Replay shows matching examples without changing live policy or taking action. |
 
-On the hub PC, **Connect → Connection diagnostics → Download support report** exports local JSON with numeric versions, numbered machine observations, connection and wake counts, native readiness when available, failing trace stages, database measurements, analytics snapshot time and suggested checks. The report omits free-form error text, usernames, machine names, paths, secrets, task content and messages. Review timing and counts before sharing.
+Use `delegation_effectiveness` to compare task families with and without assignments. Use `instruction_effectiveness` to compare work before approval with work after observed delivery. Check sample sizes and task mix before drawing conclusions.
 
 **Instruction footprint at pickup** groups standing instruction text, task brief replies and retained context replies around newly acquired complete claims. It counts delivered UTF-8 bytes and estimates tokens at four bytes per token. The report shows category averages alongside observed pickups and samples. Only an unambiguous match within ten minutes on either side counts. Task-addressed reads match their task. A repository-shared context read without a task must have a single eligible pickup in that chat. Transport metadata and unchanged replies are excluded from reading sizes. Activity outside this coverage remains unknown. No instruction or context text is stored in these measurements.
 
