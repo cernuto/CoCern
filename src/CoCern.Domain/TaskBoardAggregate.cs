@@ -371,7 +371,9 @@ internal static class TaskBoardAggregate
     /// </summary>
     private static JsonObject Recent(BoardTask task)
     {
-        if (!task.Json.ContainsKey(TaskJournal.Key) && ListSections.All(section => task.Section(section).Count <= RelayLimits.RecentTaskEntries)) return task.Json;
+        // Materialize missing empty sections before cloning, just as Brief does for its counts.
+        var sectionsFit = ListSections.All(section => task.Section(section).Count <= RelayLimits.RecentTaskEntries);
+        if (sectionsFit && !task.Json.ContainsKey(TaskJournal.Key)) return task.Json;
         var copy = task.Json.DeepClone().AsObject();
         copy.Remove(TaskJournal.Key);
         foreach (var section in ListSections)
