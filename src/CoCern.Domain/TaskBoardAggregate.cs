@@ -69,6 +69,9 @@ internal static class TaskBoardAggregate
             case RelayTools.RecordDecision: return StandingPreferences.RecordDecision(context);
             case Operations.StandingProposeHub: return StandingPreferences.ProposeFromHub(context);
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "standing": return StandingPreferences.View(context.State, context.Now);
+            case RelayTools.TaskGet when Text(context.Args, "section") is "why" or "delegation" or "conflicts":
+                return TaskInsights.Read(board, taskId, context.Args);
+            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "evidence": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "resume": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "brief" or "reviewBrief" or "reviewHistory" or "reviewPacket" or "handoff": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0: return context.Args.ContainsKey("sinceRevision") ? DeltaPage(board, context.Args) : ListTasks(board, context);
@@ -229,6 +232,7 @@ internal static class TaskBoardAggregate
         }
         if (section == BoardTask.WorkflowKey) return task.Workflow is { } workflow ? Ok(workflow.Json, version) : Error(NotFound);
         if (section == "dashboardEvidence") return Page(TaskDashboardSummary.Evidence(task), args) with { Version = version };
+        if (section == "evidence") return Page(TaskInsights.Criteria(task), args) with { Version = version };
         if (ListSections.Contains(section)) return Page(task.Section(section).Select(x => x!), args) with { Version = version };
         if (section == BoardTask.ActionsKey) return Page(task.Actions.Select(x => x.Value!), args) with { Version = version };
         if (section == BoardTask.FactsKey)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using CoCern.Contracts;
@@ -41,19 +42,22 @@ internal static class SessionContextAggregate
             var changed = new HashSet<string>(StringComparer.Ordinal);
             foreach (var value in upserts)
             {
-                if (value is not JsonObject entry || entry.Any(x => x.Key is not ("entryId" or "kind" or "title" or "text" or "sourceRefs"))) return Error(RelayErrorCodes.InvalidArguments);
+                if (value is not JsonObject entry || entry.Any(x => x.Key is not ("entryId" or "kind" or "title" or "text" or "sourceRefs" or "source" or "reopenIf"))
+                    || !ValidConditions(entry)) return Error(RelayErrorCodes.InvalidArguments);
                 var entryId = Text(entry, "entryId");
                 var text = Text(entry, "text");
                 var title = Text(entry, "title");
                 if (!SessionContextLimits.ValidId(entryId) || !changed.Add(entryId) || !SessionContextState.ValidKind(Text(entry, "kind"))
                     || title.Length is 0 or > SessionContextLimits.TitleLength || text.Length == 0 || Encoding.UTF8.GetByteCount(text) > SessionContextLimits.EntryBytes) return Error(RelayErrorCodes.InvalidArguments);
                 var refs = StringList(entry, "sourceRefs", SessionContextLimits.References, false);
-                entries[entryId] = new JsonObject
+                var saved = new JsonObject
                 {
                     ["entryId"] = entryId, ["kind"] = Text(entry, "kind"), ["title"] = title, ["text"] = text, ["version"] = revision,
                     ["sourceRefs"] = new JsonArray(refs.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()),
                     ["author"] = context.Caller.PrincipalId, ["sourceSessionId"] = context.SessionId, ["updatedAt"] = context.Now.ToString("O")
                 };
+                SessionContextState.CopyConditions(entry, saved);
+                entries[entryId] = saved;
             }
             foreach (var deleted in deletes) { if (!changed.Add(deleted)) return Error(RelayErrorCodes.InvalidArguments); entries.Remove(deleted); }
             if (entries.Count > SessionContextLimits.Entries) return Error(RelayErrorCodes.CapacityExceeded);
@@ -73,6 +77,21 @@ internal static class SessionContextAggregate
         context.State["revision"] = revision;
         context.State["updatedAt"] = context.Now.ToString("O");
         return Ok(new { contextId = id, revision, forgotten = forget, uri = SessionContextResourceUri.ManifestUri(context.Repository, id) }, revision);
+    }
+
+    private static bool ValidConditions(JsonObject entry)
+    {
+        if (entry.ContainsKey("source") && (entry["source"] is not JsonObject source
+            || !source.ContainsKey("path") || !SourceEvidence.Valid(source))) return false;
+        if (!entry.ContainsKey("reopenIf")) return true;
+        if (Text(entry, "kind") != "decision" || entry["reopenIf"] is not JsonObject rule || rule.Count == 0
+            || rule.Any(p => p.Key is not ("sourceChanged" or "onOrAfter" or "reason"))) return false;
+        if (rule.ContainsKey("sourceChanged") && (entry["source"] is null || rule["sourceChanged"] is not JsonValue flag
+            || !flag.TryGetValue<bool>(out var enabled) || !enabled)) return false;
+        if (rule.ContainsKey("onOrAfter") && (rule["onOrAfter"] is not JsonValue date || !date.TryGetValue<string>(out var day)
+            || !DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))) return false;
+        return !rule.ContainsKey("reason") || rule["reason"] is JsonValue reason && reason.TryGetValue<string>(out var text)
+            && !string.IsNullOrWhiteSpace(text) && text.Length <= 256 && !text.Any(char.IsControl);
     }
 
     private static string[] StringList(JsonObject value, string name, int limit, bool ids)

@@ -36,7 +36,7 @@ internal static class TaskDashboardSummary
             && (review["pullRequest"] is null || review["pullRequest"] is JsonValue pr && pr.TryGetValue<int>(out var number) && number > 0);
     }
 
-    private static string? ParentOf(BoardState board, BoardTask task)
+    internal static string? ParentOf(BoardState board, BoardTask task)
     {
         if (String(task.Json["parentTaskId"]) is { } parent) return parent;
         if (String(task.Json["goalAuthorityRef"]) is not { } grant || !grant.StartsWith("grant:", StringComparison.Ordinal) ||

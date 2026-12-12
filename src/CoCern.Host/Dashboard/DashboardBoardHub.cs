@@ -89,7 +89,15 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
                 var label = $"Criterion {Scalar(criterion, "id")} · {result}\n{Scalar(criterion, "description")}";
                 if (Scalar(criterion, "evidenceRef") is not { } evidence) return label;
                 var kind = Scalar(criterion, "evidenceKind")?.Replace('_', ' ') ?? "kind unreported";
-                return $"{label}\nEvidence ({kind}): {evidence}";
+                var text = $"{label}\nEvidence ({kind}): {evidence}";
+                if (!criterion.TryGetProperty("source", out var source) || source.ValueKind != JsonValueKind.Object) return text;
+                var lines = source.TryGetProperty("startLine", out var first)
+                    ? $":{first}" + (source.TryGetProperty("endLine", out var last) ? $"-{last}" : "") : "";
+                var location = Scalar(source, "path") is { } path ? $" · {path}{lines}" : "";
+                var status = Scalar(criterion, "sourceStatus")?.Replace('_', ' ') ?? "unavailable";
+                var support = Scalar(criterion, "reportedSupport") ?? "unchecked";
+                var flag = criterion.TryGetProperty("needsReview", out var check) && check.ValueKind == JsonValueKind.True ? " · Needs review" : "";
+                return $"{text}\n{Scalar(source, "commit")}{location}\nGit reference {status} · File {Scalar(criterion, "freshness")} · Reported support {support}{flag}";
             }
             if (entry.TryGetProperty("goalComparison", out var goal))
             {
@@ -106,6 +114,28 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
         }).ToArray();
         boards.AuthorizedScope(Context);
         return new(version, reports, page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.Number ? next.GetInt32() : null);
+    }
+
+    public async Task<JsonElement> ReadTaskInsights(string section, string key, int cursor)
+    {
+        var (repository, board, caller) = boards.AuthorizedScope(Context);
+        if (section is not ("why" or "conflicts" or "delegation") || key is null || key.Length > 300 || cursor < 0)
+            throw new HubException("Invalid task lookup.");
+        var request = new Dictionary<string, object> { ["repositoryId"] = repository, ["boardId"] = board,
+            ["section"] = section, ["cursor"] = cursor, ["limit"] = 4 };
+        if (section == "delegation") request["taskId"] = key;
+        if (section == "why") request["factKey"] = key;
+        var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet,
+            JsonSerializer.SerializeToElement(request), Context.ConnectionAborted);
+        boards.AuthorizedScope(Context);
+        if (!reply.Ok) throw new HubException("Task or revision unavailable.");
+        using var doc = JsonDocument.Parse(reply.DataJson);
+        var page = doc.RootElement;
+        return JsonSerializer.SerializeToElement(new
+        {
+            items = page.GetProperty("items"), summary = page.GetProperty("summary"), total = page.GetProperty("total"),
+            revision = page.GetProperty("boardRevision"), next = page.TryGetProperty("nextCursor", out var next) ? next : (JsonElement?)null
+        });
     }
 
     public async Task<DashboardReviewHistoryPage> ReadReviewHistory(string taskId, int cursor, long? version)

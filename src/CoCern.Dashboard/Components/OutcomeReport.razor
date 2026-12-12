@@ -1,0 +1,57 @@
+<section class="surface analytics-chart outcome-report" aria-labelledby="@HeadingId">
+    <header>
+        <h3 id="@HeadingId">@(Instructions ? "Standing instruction outcomes" : "Delegation outcomes")</h3>
+        @if (Instructions)
+        {
+            <p>Before covers the @Days days preceding the most recent active instruction’s approval. After covers the latest @Days days, starting when the claiming chat received the updated standing instructions. Each task counts once, at its first recorded pickup.</p>
+        }
+        else
+        {
+            <p>Root tasks grouped by first recorded pickup. Delegated families include the root and its direct assignments. Completion and elapsed time refer to the root. Activity includes the family.</p>
+        }
+    </header>
+    @if (Report is not { Error: null } data)
+    {
+        <p>@(Report?.Error ?? "Measurements unavailable for this snapshot.")</p>
+    }
+    else if (data.Rows.Length == 0)
+    {
+        <p>@(Instructions ? "No approved instruction was found." : "No root task pickups were recorded during either period.")</p>
+    }
+    else
+    {
+        @if (Instructions && data.Rows.FirstOrDefault(row => row.Key.StartsWith("Approved ", StringComparison.Ordinal)) is { } change)
+        {
+            <p><strong>@change.Key</strong><br />@change.PreviousCount tasks before · @change.CurrentCount after delivery</p>
+        }
+        @if (data.Rows.Any(IsMeasure))
+        {
+            <table>
+                <caption>Averages with measured sample counts</caption>
+                <thead><tr><th scope="col">Measure</th><th scope="col">@(Instructions ? "Before" : "Previous")</th><th scope="col">@(Instructions ? "After" : "Current")</th></tr></thead>
+                <tbody>
+                    @foreach (var row in data.Rows.Where(IsMeasure))
+                    {
+                        <tr><th scope="row">@row.Key</th><td>@Sample(row.Previous, row.PreviousCount)</td><td>@Sample(row.Current, row.CurrentCount)</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+        else { <p>No eligible pickups in the retained history.</p> }
+        @if (data.Truncated) { <p>Only the first measurements are shown.</p> }
+        <footer>
+            <p>Outcomes reflect activity through this snapshot. Task difficulty, time available to finish and gaps in history can differ between groups. Missing measurements are unknown.</p>
+            <p>@(Instructions ? "Standing tokens estimate the last delivery to the claiming chat at four UTF-8 bytes per token. Changes can involve several instructions." : "Relay totals include measured calls. Model totals include reported usage only. Check coverage before comparing them. Blocked minutes include ended intervals. Review findings count retained reports.")</p>
+        </footer>
+    }
+</section>
+
+@code {
+    [Parameter] public DashboardAnalyticsQuery? Report { get; set; }
+    [Parameter] public bool Instructions { get; set; }
+    [Parameter] public int Days { get; set; }
+
+    private string HeadingId => Instructions ? "instruction-outcomes" : "delegation-outcomes";
+    private static bool IsMeasure(DashboardAnalyticsRow row) => !row.Key.StartsWith("Approved ", StringComparison.Ordinal);
+    private static string Sample(double? value, long count) => value is null ? "Unknown" : $"{value:N1} ({count:N0})";
+}

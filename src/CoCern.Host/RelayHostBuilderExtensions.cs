@@ -99,12 +99,14 @@ public static class RelayHostBuilderExtensions
                 observations: services.GetService<IRelayObservationSource>(),
                 admin: services.GetRequiredService<IAdminTools>(),
                 canonicalRepository: services.GetRequiredService<RepositoryCatalog>().Find,
-                contextCatalog: services.GetService<ISessionContextCatalog>()));
+                contextCatalog: services.GetService<ISessionContextCatalog>(),
+                evidenceReader: services.GetService<ISourceEvidenceReader>()));
         }));
         // One shared tokenizer for every token count; it loads its vocabulary on first use.
         builder.Services.AddSingleton<ITokenCounter, O200kTokenCounter>();
         builder.Services.AddSingleton<SessionContextTools>(services => new(services.GetRequiredService<Orleans.IGrainFactory>(),
-            services.GetService<ISessionContextCatalog>(), services.GetRequiredService<ITokenCounter>(), services.GetRequiredService<RepositoryCatalog>().Find, services.GetService<IActivitySink>()));
+            services.GetService<ISessionContextCatalog>(), services.GetRequiredService<ITokenCounter>(), services.GetRequiredService<RepositoryCatalog>().Find,
+            services.GetService<IActivitySink>(), services.GetService<ISourceEvidenceReader>()));
         builder.Services.AddSingleton<ISessionContextCatalog>(services => services.GetRequiredService<CoCern.Storage.SqliteStore>());
         builder.Services.AddDocCache();
         builder.AddRelayOrleans();
@@ -200,6 +202,8 @@ public static class RelayHostBuilderExtensions
         services.TryAddSingleton<GitCli>();
         // Configured plus discovered repositories, shared by the reads, the sync, the timer and the tools.
         services.AddSingleton<DocRepositoryRegistry>();
+        services.AddSingleton<GitEvidenceReader>();
+        services.AddSingleton<ISourceEvidenceReader>(provider => provider.GetRequiredService<GitEvidenceReader>());
         services.AddSingleton<IDocSource>(provider => provider.GetRequiredService<DocCacheSettings>().Enabled ? new GitDocSource(provider.GetRequiredService<DocRepositoryRegistry>(), provider.GetRequiredService<GitCli>()) : null!);
         services.AddSingleton(provider => new DocSyncRunner(provider.GetRequiredService<DocCacheSettings>(), provider.GetRequiredService<DocRepositoryRegistry>(), provider.GetRequiredService<GitCli>(),
             provider.GetRequiredService<Orleans.IGrainFactory>(), provider.GetRequiredService<ITokenCounter>(), provider.GetRequiredService<ILogger<DocSyncRunner>>()));

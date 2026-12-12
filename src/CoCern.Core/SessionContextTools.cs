@@ -10,7 +10,8 @@ using static CoCern.Domain.Replies;
 namespace CoCern.Core;
 
 /// <summary>Shared authorized projections for model tools and credential-scoped MCP resource reads.</summary>
-public sealed class SessionContextTools(IGrainFactory grains, ISessionContextCatalog? catalog = null, ITokenCounter? tokens = null, Func<string, string?>? canonicalRepository = null, IActivitySink? activity = null)
+public sealed class SessionContextTools(IGrainFactory grains, ISessionContextCatalog? catalog = null, ITokenCounter? tokens = null, Func<string, string?>? canonicalRepository = null, IActivitySink? activity = null,
+    ISourceEvidenceReader? evidenceReader = null)
 {
     public async Task<RelayReply> RunAsync(RelayCaller caller, string tool, JsonObject args, CancellationToken cancellationToken = default)
     {
@@ -39,6 +40,12 @@ public sealed class SessionContextTools(IGrainFactory grains, ISessionContextCat
                 RelayTools.SessionContextGet when Text(args, "entryId").Length > 0 => await grain.ReadPartAsync(trusted, args.ToJsonString()),
                 _ => await grain.ExecuteAsync(trusted, tool, args.ToJsonString())
             };
+        }
+        if (reply.Ok && tool is RelayTools.SessionContextGet or RelayTools.SessionContextSearch && args["contextId"] is not null)
+        {
+            var page = JsonNode.Parse(reply.DataJson)!.AsObject();
+            await SessionContextFreshness.AnnotateAsync(page, repository, evidenceReader, cancellationToken);
+            return Bound(reply, page);
         }
         return Bound(reply);
     }
@@ -75,10 +82,10 @@ public sealed class SessionContextTools(IGrainFactory grains, ISessionContextCat
         return new(reply.Ok, reply.Code, uri, text, reply.Version);
     }
 
-    private RelayReply Bound(RelayReply reply)
+    private RelayReply Bound(RelayReply reply, JsonObject? page = null)
     {
         if (!reply.Ok) return reply;
-        var node = JsonNode.Parse(reply.DataJson)!.AsObject();
+        var node = page ?? JsonNode.Parse(reply.DataJson)!.AsObject();
         bool Fits() => Encoding.UTF8.GetByteCount(node.ToJsonString()) <= SessionContextLimits.ReplyBytes
             && (tokens is null || tokens.Count(node.ToJsonString()) <= SessionContextLimits.ReplyTokens - 250);
         // Discovery may omit only optional previews, never alter its authoritative continuation.

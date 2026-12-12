@@ -31,7 +31,7 @@ public static class NamedQueries
 
     // Canonical successful identity/time across all retained raw history, BEFORE either comparison boundary. An original call
     // without usage still fixes the report time of its retry. Missing request IDs are separate from literal numeric IDs.
-    private const string UsageReports = """
+    internal const string UsageReports = """
         canonical_reports AS (
             SELECT board_id, task_id, min(at_ticks) AS at_ticks,
                    max(coalesce(input_tokens, 0) + coalesce(output_tokens, 0))
@@ -216,6 +216,8 @@ public static class NamedQueries
                    coalesce(c.cur_n, 0) AS cur_n, coalesce(c.prev_n, 0) AS prev_n
             FROM active a LEFT JOIN counts c USING (board_id) LEFT JOIN examples x USING (board_id) ORDER BY a.board_id
             """,
+        [AnalyticsQueryNames.DelegationEffectiveness] = OutcomeQueries.Delegation,
+        [AnalyticsQueryNames.InstructionEffectiveness] = OutcomeQueries.Instructions,
         [AnalyticsQueryNames.PickupContext] = """
             WITH observed AS (
                 SELECT id, at_ticks, session_id, target, board_id, code, reply_bytes

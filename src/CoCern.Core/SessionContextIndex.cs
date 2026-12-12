@@ -74,13 +74,15 @@ public sealed class SessionContextIndex : IDisposable
             var body = doc.Get(DocQuery.Body);
             var snippet = highlighter.GetBestFragment(analyzer, DocQuery.Body, body) ?? body;
             snippet = Prefix(snippet, SessionContextLimits.SnippetTokens, tokens);
-            hits.Add(new JsonObject
+            var hit = new JsonObject
             {
                 ["entryId"] = id, ["version"] = Number(entry, "version"), ["kind"] = Text(entry, "kind"), ["title"] = Text(entry, "title"),
                 ["snippet"] = snippet, ["sourceRefs"] = entry["sourceRefs"]?.DeepClone(),
                 ["generation"] = state.Generation,
                 ["uri"] = SessionContextResourceUri.PartUri(state.RepositoryId, state.ContextId, id, Number(entry, "version"), int.Parse(doc.Get("part"), CultureInfo.InvariantCulture), state.Generation)
-            });
+            };
+            SessionContextState.CopyConditions(entry, hit);
+            hits.Add(hit);
             if (!Fits(result, SessionContextLimits.ReplyTokens, tokens)) { hits.RemoveAt(hits.Count - 1); result["truncated"] = true; break; }
             if (hits.Count >= limit) break;
         }

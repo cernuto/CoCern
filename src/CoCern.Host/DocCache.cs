@@ -161,6 +161,11 @@ internal class GitCli
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false };
         foreach (var argument in new[] { "-c", "core.fsmonitor=false", "--no-pager" }.Concat(arguments)) start.ArgumentList.Add(argument);
+        // A hub launched by Git can inherit selectors for an entirely different checkout.
+        // Only the caller's explicit environment below may redirect the registered repository.
+        foreach (var key in new[] { "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE" })
+            start.Environment.Remove(key);
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
         start.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         start.Environment["LC_ALL"] = "C";

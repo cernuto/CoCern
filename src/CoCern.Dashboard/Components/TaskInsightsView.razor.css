@@ -1,0 +1,31 @@
+.task-insights {
+    margin-block: .75rem;
+    overflow-wrap: anywhere;
+}
+.task-insights form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .5rem;
+}
+.task-insights label {
+    display: grid;
+    flex: 1 1 18rem;
+    max-width: 34rem;
+    gap: .25rem;
+    min-width: 0;
+}
+.task-insights input {
+    min-width: 0;
+    width: 100%;
+}
+.task-insights article {
+    padding: .65rem 0;
+    border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+.task-insights article p {
+    margin: .25rem 0;
+}
+.task-insights article > a {
+    margin-inline-end: .35rem;
+}

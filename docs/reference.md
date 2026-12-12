@@ -205,6 +205,33 @@ Add `workflow` to `task_update`:
 
 The source also supports bounded chat-approved goals: `record_decision` with `decision: "approveGoal"` freezes an existing root task, exact version and purpose, finite expiry, owner and verified participant membership. Descendant workflows reference the same immutable grant. Approval receipts are historical evidence; they do not authorize another execution after expiry, removal or root completion. See [goal approval and delivery](chat-decisions.md). These additions have not been tested or deployed in the current source-only milestone.
 
+### Checking evidence and tracing work
+
+To cite Git evidence, add `source` to a criterion with an `evidenceRef`. For example, use this shape with a real full commit ID.
+
+```json
+{"id":"retry","description":"Retries stop after three attempts","result":"passed","evidenceKind":"source_inspection","evidenceRef":"The retry loop stops at the configured limit","source":{"commit":"0123456789abcdef0123456789abcdef01234567","path":"src/RetryPolicy.cs","startLine":42,"endLine":48},"reportedSupport":"partial"}
+```
+
+The commit must match the pinned review revision when present. A path is optional for commit evidence. Use a repository-relative path with forward slashes and an optional one-based line or inclusive range. `reportedSupport` records a person's or agent's assessment (`supported`, `partial`, `unsupported` or `unchecked`). Git checks only whether the object, file and lines exist. A valid reference can still leave a question open. No check changes completion, grants or claims.
+
+The Tasks page and `task_get` expose the same reports. Use the returned `nextCursor` for later pages. Board-wide comparisons and delegation cover tasks still on the board. Use review history by task ID for archived evidence.
+
+| Section | Arguments and result |
+| --- | --- |
+| `evidence` | Supply `taskId`. Structured criteria show `sourceStatus`, file `freshness` against the configured branch and a `needsReview` flag. Open the task's reports to see them on the dashboard. Missing commits, paths and lines are distinct. Binary or oversized files and unavailable clones can leave checks unavailable. |
+| `why` | Omit `taskId`. Set `factKey` to a full commit ID, file path or `path:line`. **Find related tasks** uses the registered branch's last file change or line blame. A full SHA searches recorded associations even without a clone. Matches distinguish reported implementation commits, cited evidence and reviewed revisions. Follow the task link for details and history. |
+| `conflicts` | Omit `taskId`. **Check file overlaps** compares up to 12 most recently updated unfinished tasks with a change range. Counts show coverage and missing or truncated comparisons. Results rank pairs by shared changed paths and list up to five paths per pair. A shared file is a coordination warning. Uncommitted edits are invisible. |
+| `delegation` | Supply the parent `taskId`. **Summarize delegated work** shows direct children, milestones, blockers, outstanding actions, an evidence preview and totals. Opposite passed and failed outcomes for matching criterion descriptions on different tasks flag disagreement. Read each child's `evidence` to investigate. |
+
+Record up to 32 full SHA strings in `workflow.commits` and the reason for the change in `workflow.rationale`. Include the final squash commit when applicable. Preserve these fields when replacing the workflow. No Git message changes are needed. For an active working branch, set `workflow.changeSet` to `{"baseCommit":"<full SHA>","branch":"feature/retry"}`. Otherwise the comparison uses a pinned workflow base and head or the latest explicit review range. Reads use local Git objects only. Partial comparisons can miss overlaps, especially on large branches. Refresh the report after a branch advances.
+
+### Retained evidence and decision reminders
+
+A retained entry upsert can include the same `source` object with a required path. Pinned manifest entries, selected entry parts and search hits show whether the source file is unchanged, modified, deleted or unknown. The comparison uses the whole file. A change outside the cited lines can also trigger a recheck. Missing history and checks that exceed the shared read budget stay unknown.
+
+For a decision, add `"reopenIf":{"sourceChanged":true,"onOrAfter":"2027-01-15","reason":"Reassess the retry limit after the rollout"}`. Either a changed or deleted source file or reaching the UTC date makes `reconsideration` read `due`. The other states are `watching`, `manual` for a reason alone and `unknown` when the file cannot be compared. Source monitoring requires `source`. These reminders are evaluated on read. They never reopen tasks or renew approvals.
+
 ### Resources
 
 A resource is something only one chat may use at a time, such as a test rig. Claims take registered resources only: `claim_acquire`, and `task_claim` with `resourceIds`, get `ResourceUnknown` for any other name, so one name never means two locks. An administrator registers one with `control_request`:
@@ -480,6 +507,8 @@ Use `name: "batch"` with a `reports` array of public report names and common `pa
 | `noisiest_tools` | Reply bytes and calls, by tool and reported origin: model-facing, background or unknown. |
 | `manager_assignment_latency` | Minutes from `ready` to first claim. |
 | `quality_guardrails` | Closures, reopened tasks, and failed, abandoned and retried actions. |
+| `delegation_effectiveness` | Compares root tasks with and without direct assignments by first retained pickup in each period. Includes root completion, elapsed time, claiming chats, coordination costs, usage coverage, findings, reopenings, blocked time and corrective actions across each family. |
+| `instruction_effectiveness` | Compares first retained pickups on the latest active instruction's board during the selected days before approval and recent pickups after observed standing delivery. Includes completion, elapsed time, standing token estimates, calls, reopenings and corrections. Differences can reflect task mix or incomplete history. Neither comparison establishes causation. |
 | `attention_outcomes_by_kind` | Attention offer events (shown, accepted, later and dismissed), by kind. |
 | `test_effort` | What test runs cost, from a precomputed file rather than the snapshot. See [Test effort](#test-effort). |
 

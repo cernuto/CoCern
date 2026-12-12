@@ -42,19 +42,22 @@ public sealed class SessionContextGrain([PersistentState("session_context", "rel
         var state = new SessionContextState(JsonNode.Parse(candidate.Value.Json)!.AsObject());
         if (Encoding.UTF8.GetByteCount(candidate.Value.Json) > SessionContextLimits.StateBytes) return Error(SessionContextLimits.BudgetExceeded);
         if (!state.Exists) return null;
-        var manifest = state.Manifest().ToJsonString();
+        var manifest = SessionContextFreshness.Reserve(state.Manifest());
         if (tokens.Count(Text(state.Json, "summary")) > SessionContextLimits.SummaryTokens
             || tokens.Count(state.Json["nextSteps"]?.ToJsonString() ?? "[]") > SessionContextLimits.NextStepTokens
-            || tokens.Count(manifest) > SessionContextLimits.ManifestTokens || !SessionContextIndex.FitsResource(state.Manifest(), tokens))
+            || tokens.Count(manifest.ToJsonString()) > SessionContextLimits.ManifestTokens || !SessionContextIndex.FitsResource(manifest, tokens))
             return Error(SessionContextLimits.BudgetExceeded, new { maxManifestTokens = SessionContextLimits.ManifestTokens });
         foreach (var item in state.Entries)
         {
             var entry = item.Value!.AsObject();
             var parts = SessionContextIndex.Parts(Text(entry, "text"), tokens).ToArray();
             for (var part = 0; part < parts.Length; part++)
-                if (!SessionContextIndex.Fits(PartData(state, entry, parts, part), SessionContextLimits.ReplyTokens - 250, tokens)
-                    || !SessionContextIndex.FitsResource(PartData(state, entry, parts, part), tokens))
+            {
+                var data = SessionContextFreshness.Reserve(PartData(state, entry, parts, part));
+                if (!SessionContextIndex.Fits(data, SessionContextLimits.ReplyTokens - 250, tokens)
+                    || !SessionContextIndex.FitsResource(data, tokens))
                     return Error(SessionContextLimits.BudgetExceeded, new { entryId = item.Key, part });
+            }
         }
         return null;
     }

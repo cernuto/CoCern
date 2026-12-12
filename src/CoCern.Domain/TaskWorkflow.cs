@@ -97,6 +97,11 @@ internal static class TaskWorkflow
             || workflow[WorkflowRecord.BlockersKey] is not JsonArray blockers) return InvalidWorkflow;
         static bool Value(JsonObject obj, string key, int max) => obj[key] is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) && text.Length <= max;
         if (PacketFields.Any(key => !Value(packet, key, MaxTextLength))) return InvalidWorkflow;
+        if (workflow["changeSet"] is not null && (workflow["changeSet"] is not JsonObject changes || changes.Count != 2
+            || !TaskReviewHistory.IsCommit(changes["baseCommit"]) || !Value(changes, "branch", 200))) return InvalidWorkflow;
+        if (workflow["commits"] is not null && (workflow["commits"] is not JsonArray commits ||
+            commits.Count is < 1 or > 32 || !commits.All(TaskReviewHistory.IsCommit))) return InvalidWorkflow;
+        if (workflow["rationale"] is not null && !Value(workflow, "rationale", MaxTextLength)) return InvalidWorkflow;
         if (workflow[WorkflowRecord.ReviewAuthorClientKey] is { } client &&
             (client is not JsonValue value || !value.TryGetValue<string>(out var author) || author is not ("codex" or "claude"))) return InvalidWorkflow;
         if (prior?.ReviewAuthorClient is { Length: > 0 } original && Text(workflow, WorkflowRecord.ReviewAuthorClientKey) != original) return InvalidWorkflow;
@@ -132,6 +137,13 @@ internal static class TaskWorkflow
             if (criterion[WorkflowCriterion.EvidenceKindKey] is not null
                 && (!Value(criterion, WorkflowCriterion.EvidenceRefKey, MaxTextLength)
                     || !CriterionEvidenceKinds.All.Contains(Text(criterion, WorkflowCriterion.EvidenceKindKey)))) return InvalidWorkflow;
+            if (criterion["source"] is not null && (criterion["source"] is not JsonObject source || !SourceEvidence.Valid(source)
+                || !Value(criterion, WorkflowCriterion.EvidenceRefKey, MaxTextLength)
+                || workflow[WorkflowRecord.ReviewCommitKey] is not null &&
+                   !Text(source, "commit").Equals(Text(workflow, WorkflowRecord.ReviewCommitKey), StringComparison.OrdinalIgnoreCase)))
+                return InvalidWorkflow;
+            if (criterion["reportedSupport"] is not null && (criterion["source"] is null ||
+                Text(criterion, "reportedSupport") is not ("supported" or "partial" or "unsupported" or "unchecked"))) return InvalidWorkflow;
         }
         ids.Clear();
         foreach (var item in blockers)

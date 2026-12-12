@@ -643,7 +643,8 @@ public sealed class WorkflowRecord(JsonObject json)
 
     public static StateShape Shape { get; } = StateShape.Object(
         (StateKey, null), (PacketKey, WorkflowPacket.Shape), (CriteriaKey, WorkflowCriterion.Shape), (BlockersKey, WorkflowBlocker.Shape), (DependsOnKey, null),
-        (TargetSessionIdKey, null), (ReviewAuthorClientKey, null), (ReviewCommitKey, null), ("reviewBaseCommit", null), (PriorityKey, null), (RecheckEvidenceRefKey, null));
+        (TargetSessionIdKey, null), (ReviewAuthorClientKey, null), (ReviewCommitKey, null), ("reviewBaseCommit", null), (PriorityKey, null), (RecheckEvidenceRefKey, null),
+        ("changeSet", StateShape.Object(("baseCommit", null), ("branch", null))), ("commits", null), ("rationale", null));
 
     public JsonObject Json => json;
 
@@ -715,7 +716,8 @@ public sealed class WorkflowCriterion(JsonObject json)
     public const string EvidenceRefKey = "evidenceRef";
     public const string EvidenceKindKey = "evidenceKind";
 
-    public static StateShape Shape { get; } = StateShape.Object((IdKey, null), (DescriptionKey, null), (ResultKey, null), (EvidenceRefKey, null), (EvidenceKindKey, null));
+    public static StateShape Shape { get; } = StateShape.Object((IdKey, null), (DescriptionKey, null), (ResultKey, null), (EvidenceRefKey, null), (EvidenceKindKey, null),
+        ("source", StateShape.Object(("commit", null), ("path", null), ("startLine", null), ("endLine", null))), ("reportedSupport", null));
 
     public string Id => Text(json, IdKey);
     public string Result => Text(json, ResultKey);

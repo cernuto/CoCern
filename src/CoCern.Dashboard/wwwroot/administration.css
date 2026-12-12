@@ -20,6 +20,12 @@
 .analytics-chart .analytics-comparison-row { padding-block: 10px; }
 .analytics-chart .analytics-pair, .analytics-chart .analytics-stack { background: var(--muted); }
 .analytics-chart .analytics-track { fill: var(--border); }
+.outcome-report { min-width: 0; overflow-wrap: anywhere; }
+.outcome-report table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.outcome-report caption { text-align: left; padding-bottom: 8px; }
+.outcome-report th, .outcome-report td { text-align: right; padding: 7px 2px; border-bottom: 1px solid var(--border); }
+.outcome-report th:first-child { text-align: left; width: 43%; }
+.outcome-report footer { font-size: .78rem; line-height: 1.5; color: var(--muted-foreground); }
 .analytics-snapshot-strip { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 20px; padding: 18px 22px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--foreground); }
 .analytics-snapshot-strip > div { min-width: 0; }
 .analytics-snapshot-strip span, .analytics-snapshot-strip small { color: var(--muted-foreground); }

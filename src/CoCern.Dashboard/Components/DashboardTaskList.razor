@@ -1,4 +1,8 @@
 <h2>@Repository / @Board</h2>
+@if (notice is null && connection is { } insightsConnection)
+{
+    <TaskInsightsView @key="(insightsConnection, Repository, Board)" Connection="insightsConnection" Link="TaskLink" />
+}
 @if (!BriefOnly && notice is null && connection is { } reviewConnection)
 {
     var archivedRequest = RequestedTask is { } requested && !rows.ContainsKey(requested) ? requested : null;
@@ -111,6 +115,10 @@ else
                         @if (connection is { } hub)
                         {
                             <task-captures @key="(Repository, Board, row.TaskId)" data-repository="@Repository" data-board="@Board" data-task="@row.TaskId"></task-captures>
+                            @if (rows.Values.Any(candidate => candidate.ParentTaskId == row.TaskId))
+                            {
+                                <TaskInsightsView @key="(hub, row.TaskId, row.Version, true)" Connection="hub" Parent="@row.TaskId" Link="TaskLink" />
+                            }
                             <DashboardTaskReports @key="(hub, row.TaskId, row.Version)" Row="row" Connection="hub" ReviewerLabel="@SessionLabel(row.Review?.Reviewer)" />
                         }
                     </td></tr>

@@ -42,6 +42,10 @@ For a visual finding, refer the next reviewer to the task's **Annotated screensh
 
 ## Keep context and messages useful
 
+Use `task_get` section `evidence` with a task ID to check structured Git references. A confirmed location alone does not establish support. Use `delegation` on a parent for direct child outcomes. Omit the task ID for `conflicts` (committed file overlaps) or `why` (set `factKey` to a full commit ID, path or path:line). On a workflow, record implementation SHAs in `commits`, the decision in `rationale`, and a branch comparison in `changeSet` with `baseCommit` and `branch`. A criterion's `source` can pin `commit`, `path`, `startLine` and `endLine` alongside `evidenceRef`. Retained findings can use the same source with a path. A decision's `reopenIf` can name `sourceChanged`, a UTC date in `onOrAfter` or a manual `reason`. Check freshness and due reminders before relying on past work.
+
+For historical comparisons, use `analytics_query` reports `delegation_effectiveness` and `instruction_effectiveness` when authorized. Read measurement coverage and sample counts before drawing conclusions.
+
 On resuming a known task, read `task_get` with its task ID and section `resume`. If this native client can inspect its current goal, include its actual objective and observation time in `nativeGoal`. Reconcile differing wording against the current board packet before acting. The live claim owner can attach its observation to its next ordinary `task_update`. Omit the observation when the native goal is unavailable.
 
 When changing workers or approaching a reported provider limit, publish the current checkout and first unfinished step in `task_update.handoff` while the claim is live. Identify uncommitted work and commits available only on this PC. Use current peer reachability to select a destination, and treat unreported quota as unknown. The recipient reads `task_get` section `handoff`, verifies its own checkout, and confirms the published handoff revision before editing. Follow normal claim and stranded-action recovery even after a receipt.

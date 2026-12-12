@@ -1,0 +1,136 @@
+@using Microsoft.AspNetCore.SignalR.Client
+@using System.Text.Json
+@implements IDisposable
+
+<section class="task-insights" aria-label="@(Parent is null ? "Source investigation" : "Delegated work")">
+    @if (Parent is null)
+    {
+        <form @onsubmit="LookupAsync" @onsubmit:preventDefault>
+            <label>Revision or file <input @bind="input" placeholder="Commit, path or path:line" maxlength="300" required /></label>
+            <button type="submit" disabled="@busy">Find related tasks</button>
+            <button type="button" disabled="@busy" @onclick="CompareAsync">Check file overlaps</button>
+        </form>
+    }
+    else
+    {
+        <button type="button" disabled="@busy" @onclick="DelegationAsync">Summarize delegated work</button>
+    }
+    @if (busy || error is not null)
+    {
+        <p role="status">@(busy ? "Reading board and source records…" : error)</p>
+    }
+    @if (page is { } data)
+    {
+        var summary = data.GetProperty("summary");
+        var total = data.GetProperty("total");
+        @if (mode == "conflicts")
+        {
+            <h4>Shared files · @total task pairs</h4>
+            <p>Compared @summary.GetProperty("compared") of @summary.GetProperty("eligible") tasks with a change range · @summary.GetProperty("active") active tasks. Shared files may need coordination.</p>
+            @foreach (var field in new[] { "unavailable", "incomplete" })
+            {
+                var ids = summary.GetProperty(field);
+                @if (ids.GetArrayLength() > 0) { <p>Diff @field · @string.Join(", ", ids.EnumerateArray().Select(i => i.GetString()))</p> }
+            }
+        }
+        else if (mode == "why")
+        {
+            <h4>@total related tasks · @selection</h4>
+            <p><code>@summary.GetProperty("commit")</code></p>
+            <p class="muted">Matches recorded revisions on this board. A reviewer may have examined a change made by someone else.</p>
+        }
+        else
+        {
+            <h4>Direct assignments · @summary.GetProperty("completed") of @total complete</h4>
+            <p>@summary.GetProperty("blocked") blocked · @summary.GetProperty("openCriteria") criteria to review · @summary.GetProperty("disputedCriteria") conflicting results</p>
+        }
+        @foreach (var item in data.GetProperty("items").EnumerateArray())
+        {
+            @if (Value(item, "taskId") is { } id)
+            {
+                <article>
+                    <a href="@Link(id)">@id</a>
+                    @if (Value(item, "otherTaskId") is { } other)
+                    {
+                        <span> and </span><a href="@Link(other)">@other</a>
+                        <span> · @item.GetProperty("shared") shared files @(item.GetProperty("partial").GetBoolean() ? "(partial comparison)" : "")</span>
+                        <ul>@foreach (var file in item.GetProperty("paths").EnumerateArray()) { <li><code>@file</code></li> }</ul>
+                    }
+                    else
+                    {
+                        <strong>@Value(item, "title")</strong> <span>@Value(item, "state") · @Value(item, "actor")</span>
+                        @if (item.TryGetProperty("criteria", out var count)) { <span> · @item.GetProperty("passed") of @count passed</span> }
+                        @foreach (var (field, label) in Details)
+                        {
+                            @if (Value(item, field) is { Length: > 0 } detail) { <p><strong>@label</strong> @detail</p> }
+                        }
+                    }
+                </article>
+            }
+            else { <p>Record too large to preview. Open the task for full details.</p> }
+        }
+        @if (data.GetProperty("next") is { ValueKind: JsonValueKind.Number } next)
+        {
+            <button type="button" disabled="@busy" @onclick="() => ReadAsync(mode, selection, next.GetInt32())">Next page</button>
+        }
+        <button type="button" disabled="@busy" @onclick="() => page = null">Close results</button>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HubConnection Connection { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<string, string> Link { get; set; } = null!;
+    [Parameter] public string? Parent { get; set; }
+
+    private static readonly (string, string)[] Details =
+    [
+        ("association", "Match"), ("goal", "Goal"), ("milestone", "Latest update"), ("blocker", "Blocked"), ("unfinishedAction", "Pending"),
+        ("openQuestion", "Check"), ("disagreement", "Conflicting results"), ("evidence", "Evidence"),
+        ("rationale", "Decision"), ("authorityRef", "Authority reference"), ("reviewer", "Reviewer"), ("conclusion", "Review"), ("laterFinding", "Follow-up")
+    ];
+    private readonly CancellationTokenSource lifetime = new();
+    private JsonElement? page;
+    private string input = "", mode = "", selection = "";
+    private string? error;
+    private bool busy;
+    private static string? Value(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var entry) && entry.ValueKind == JsonValueKind.String ? entry.GetString() : null;
+
+    private Task LookupAsync() => ReadAsync("why", input.Trim(), 0);
+    private Task CompareAsync() => ReadAsync("conflicts", "", 0);
+    private Task DelegationAsync() => ReadAsync("delegation", Parent!, 0);
+
+    private async Task ReadAsync(string section, string key, int cursor)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        var previous = page;
+        page = null;
+        try
+        {
+            var result = await Connection.InvokeAsync<JsonElement>("ReadTaskInsights", section, key, cursor, lifetime.Token);
+            if (cursor > 0 && previous is { } prior &&
+                (prior.GetProperty("revision").GetInt64() != result.GetProperty("revision").GetInt64() ||
+                 Value(prior.GetProperty("summary"), "commit") != Value(result.GetProperty("summary"), "commit")))
+            {
+                error = "The board or revision changed. Run the lookup again.";
+                return;
+            }
+            mode = section;
+            selection = key;
+            page = result;
+        }
+        catch (Exception ex) when (ex is Microsoft.AspNetCore.SignalR.HubException or InvalidOperationException or OperationCanceledException or System.IO.IOException)
+        {
+            error = "Lookup unavailable. Check the task, registered branch and revision, then retry.";
+        }
+        finally { busy = false; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

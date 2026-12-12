@@ -220,7 +220,40 @@ internal static class ToolSchemas
                 Integer("part", "Zero-based bounded text part; default 0.");
                 Text("contextCursor", "Opaque discovery continuation; restart on ContextListRestartRequired.");
                 Text("query", "Plain words to search in this context only.");
-                Object("patch", "Repository-shared title/summary/nextSteps/taskIds/pinnedEntryIds/upserts/deleteEntryIds. Upserts: entryId,kind,title,text,sourceRefs. At most 8 entry changes and 32 KiB.");
+                properties["patch"] = new
+                {
+                    type = "object", additionalProperties = true,
+                    description = "Repository-shared title/summary/nextSteps/taskIds/pinnedEntryIds/upserts/deleteEntryIds. At most 8 entry changes and 32 KiB.",
+                    properties = new
+                    {
+                        upserts = new
+                        {
+                            type = "array", maxItems = SessionContextLimits.Changes,
+                            items = new
+                            {
+                                type = "object", required = new[] { "entryId", "kind", "title", "text" },
+                                properties = new
+                                {
+                                    entryId = new { type = "string" }, kind = new { type = "string" },
+                                    title = new { type = "string" }, text = new { type = "string" },
+                                    sourceRefs = new { type = "array", items = new { type = "string" } },
+                                    source = SourceSchema(requirePath: true),
+                                    reopenIf = new
+                                    {
+                                        type = "object", additionalProperties = false, minProperties = 1,
+                                        description = "Decisions only. Either automatic trigger can flag reconsideration on read. A reason alone is a manual reminder.",
+                                        properties = new
+                                        {
+                                            sourceChanged = new { type = "boolean", @enum = new[] { true }, description = "Requires source. Watch the file on the configured branch." },
+                                            onOrAfter = new { type = "string", description = "UTC date YYYY-MM-DD." },
+                                            reason = new { type = "string", minLength = 1, maxLength = 256 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
                 properties["forget"] = new { type = "boolean", description = "Delete the collection explicitly, exclusive with patch; expectedVersion required." };
                 break;
             case RelayTools.EventWait:
@@ -258,14 +291,14 @@ internal static class ToolSchemas
                 Object("nativeGoal", "Optional current native goal observation {objective,observedAt} on section resume.");
                 Object("draft", "Optional read-only assignment preview {goal,target?,acceptance?}. Omit taskId, section and paging. Returns one suggested clarification or null.");
                 properties["taskId"] = new { type = "string", maxLength = RelayLimits.MaxIdentifierLength, description = "Omit for a bounded board list or delta." };
-                properties["section"] = new { type = "string", @enum = new[] { "brief", "resume", "reviewBrief", "reviewHistory", "reviewPacket", "facts", "messages", "reports", "actions", "attemptHistory", "workflow", "standing", "handoff" }, description = "On resume compare nativeGoal with the board goal. For independent review start with reviewBrief. reviewHistory pages pinned revisions and later findings. reviewPacket takes a packet ID in factKey. Otherwise use brief first. standing needs no taskId." };
+                properties["section"] = new { type = "string", @enum = new[] { "brief", "resume", "reviewBrief", "reviewHistory", "reviewPacket", "facts", "messages", "reports", "actions", "attemptHistory", "workflow", "standing", "handoff", "evidence", "delegation", "conflicts", "why" }, description = "Start with brief, resume for goal comparison, reviewBrief for independent review. reviewHistory pages revisions and findings. evidence checks citations. delegation summarizes direct children. Omit taskId for standing, conflicts (shared changed paths) and why (find tasks by revision or path)." };
                 Integer("sinceRevision", "Board delta checkpoint; omit taskId. Save snapshotRevision only after all pages.");
                 Integer("snapshotRevision", "Pinned revision from the first delta page; a concurrent change returns DeltaRestartRequired.");
                 properties["cursor"] = new { type = "integer", minimum = 0, description = "Continuation from a bounded list; keep the same sinceRevision and snapshotRevision." };
                 properties["openOnly"] = new { type = "boolean", description = "Board list only: omit safely completed tasks. Omit this field with taskId, section or sinceRevision, even when false." };
                 properties["includeDetails"] = new { type = "boolean", description = "Board list only: return full summaries. Omit this field with taskId, section or sinceRevision, even when false." };
                 properties["snapshotTag"] = new { type = "string", maxLength = 64, description = "Board-list continuation only; omit with taskId, section or sinceRevision. Restart on ListRestartRequired." };
-                Text("factKey", "Fact key for section facts, or the packet ID from reviewHistory for section reviewPacket."); break;
+                Text("factKey", "Fact key for facts, packet ID for reviewPacket, or full SHA, path or path:line for why."); break;
             case RelayTools.TaskUpdate:
                 properties["parentTaskId"] = new { type = new[] { "string", "null" }, description = "Delegating task on this board; null clears the link." };
                 Object("patch", "Shared task facts; cannot overwrite coordination ownership/version internals.");
@@ -502,6 +535,18 @@ internal static class ToolSchemas
         return new { type = "object", properties = new { inputTokens = Tokens(), outputTokens = Tokens() }, additionalProperties = false, description = "Optional tokens you used since your last report; recorded for measurement only." };
     }
 
+    private static object SourceSchema(bool requirePath = false) => new
+    {
+        type = "object", additionalProperties = false, required = requirePath ? new[] { "commit", "path" } : new[] { "commit" },
+        properties = new
+        {
+            commit = new { type = "string", pattern = "^[a-fA-F0-9]{40}([a-fA-F0-9]{24})?$" },
+            path = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxDocPathLength, description = "Repository-relative Git path." },
+            startLine = new { type = "integer", minimum = 1, description = "Requires path." },
+            endLine = new { type = "integer", minimum = 1, description = "Inclusive, requires startLine." }
+        }
+    };
+
     private static object WorkflowSchema(bool compact = false)
     {
         static object Text(int maximum, string description) => new { type = "string", minLength = 1, maxLength = maximum, description };
@@ -531,7 +576,9 @@ internal static class ToolSchemas
                             id = Text(128, "Unique criterion ID."), description = Text(2048, "Acceptance criterion."),
                             result = new { type = "string", @enum = CriterionResults.All.ToArray() },
                             evidenceRef = OptionalText(2048, "Nonempty evidence reference required for passed results."),
-                            evidenceKind = new { type = "string", @enum = CriterionEvidenceKinds.All, description = "Optional method used to obtain the referenced evidence." }
+                            evidenceKind = new { type = "string", @enum = CriterionEvidenceKinds.All, description = "Optional method used to obtain the referenced evidence." },
+                            source = SourceSchema(),
+                            reportedSupport = new { type = "string", @enum = new[] { "supported", "partial", "unsupported", "unchecked" }, description = "Worker assessment of how well source supports evidenceRef. Separate from Git checks." }
                         },
                         required = new[] { "id", "description", "result" }
                     }
@@ -556,6 +603,10 @@ internal static class ToolSchemas
                 reviewAuthorClient = new { type = new[] { "string", "null" }, @enum = new string?[] { "claude", "codex", null }, description = "Optional: the code author's client, recorded as information. Any session may review." },
                 reviewCommit = new { type = "string", pattern = "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", description = "Full Git revision for this review round." },
                 reviewBaseCommit = new { type = "string", pattern = "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$", description = "Base commit compared to reviewCommit, preserved on completion." },
+                commits = new { type = "array", minItems = 1, maxItems = 32, items = new { type = "string", pattern = "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$" }, description = "Commits produced for this task, including squash revisions when known. Search with task_get section why." },
+                rationale = Text(2048, "Why this approach was chosen, including alternatives considered."),
+                changeSet = new { type = "object", additionalProperties = false, description = "Optional live local branch and fixed baseline for file overlap checks.",
+                    required = new[] { "baseCommit", "branch" }, properties = new { baseCommit = Text(64, "Full base commit SHA."), branch = Text(200, "Local branch name.") } },
                 priority = new { type = new[] { "integer", "null" }, minimum = -1000, maximum = 1000, description = "Higher is offered first." },
                 recheckEvidenceRef = OptionalText(2048, "Nonempty reference required when explicitly changing blocked to ready."),
                 dependsOn = Identifiers(RelayLimits.MaxDependencies, "Task IDs on this board that must be completed before this task is offered.")

@@ -32,11 +32,15 @@ public sealed class RelayApplication : IRelayApplication
     private readonly string incarnation = Guid.NewGuid().ToString("N");
     public string IncarnationId => incarnation;
 
+    private readonly TaskEvidenceTools taskEvidence;
+
     public RelayApplication(IGrainFactory grains, IMachineDirectory? machines = null, IActivitySink? activity = null, IFullTextSearch? search = null, AttentionOptions? attention = null, IAnalyticsTool? analytics = null, AnomalyOptions? anomaly = null, OrderOptions? orders = null, IDocCacheTools? docs = null,
-        ITokenCounter? tokens = null, TokenOptions? tokenOptions = null, FeedbackRules? feedback = null, ITaskArchive? archive = null, IRelayObservationSource? observations = null, IAdminTools? admin = null, Func<string, string?>? canonicalRepository = null, ISessionContextCatalog? contextCatalog = null)
+        ITokenCounter? tokens = null, TokenOptions? tokenOptions = null, FeedbackRules? feedback = null, ITaskArchive? archive = null, IRelayObservationSource? observations = null, IAdminTools? admin = null, Func<string, string?>? canonicalRepository = null, ISessionContextCatalog? contextCatalog = null,
+        ISourceEvidenceReader? evidenceReader = null)
     {
         // A turned-off feature answers for itself, so no call site checks for it.
         aggregates = new(grains, archive);
+        taskEvidence = new(evidenceReader);
         attentionOptions = attention ?? new();
         // The shared token counter when Relay:Tokens:Enabled is on; null otherwise, and then nothing is counted or compacted.
         var counter = tokenOptions?.Enabled == false ? null : tokens;
@@ -56,7 +60,7 @@ public sealed class RelayApplication : IRelayApplication
             new MessageTools(aggregates, machineDirectory, attentionOptions, telemetry, incarnation, observations),
             new PeerTools(aggregates, machineDirectory, incarnation),
             new SearchTools(search, analytics ?? AnalyticsTool.Off),
-            docTools, admin ?? AdminTools.Off, new SessionContextTools(grains, contextCatalog, tokens, canonicalRepository));
+            docTools, admin ?? AdminTools.Off, new SessionContextTools(grains, contextCatalog, tokens, canonicalRepository, evidenceReader: evidenceReader));
         addOns = new(aggregates, claims, standing, guard, tokenStatus, attentionOptions, search, telemetry, counter, tokenOptions ?? new(), observations);
     }
 
@@ -113,9 +117,13 @@ public sealed class RelayApplication : IRelayApplication
         {
             var (call, refused) = await guard.VerifyAsync(admitted, trace);
             if (refused is not null) return await actions.AfterAsync(call, refused);
+            if (tool == RelayTools.TaskGet && await taskEvidence.ResolveQueryAsync(call.Args, cancellationToken) is { } failure)
+                return failure;
             var result = call.Args.ContainsKey("filePath") || call.Args.ContainsKey("confirmGeneration")
                 ? await new FileClaimTools(aggregates, guard).RunAsync(call)
                 : await router.RouteAsync(call, trace, cancellationToken);
+            if (result.Ok && tool == RelayTools.TaskGet)
+                result = await taskEvidence.EnrichAsync(call.Args, result, cancellationToken);
             var routed = await actions.AfterAsync(call, result);
             var withSettings = await router.WithToolSettingsAsync(call, routed);
             return tool == RelayTools.SessionOpen ? BoundWire(withSettings) : await addOns.ApplyAsync(call, withSettings, trace);
