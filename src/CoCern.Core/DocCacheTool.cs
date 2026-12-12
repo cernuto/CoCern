@@ -50,15 +50,17 @@ public sealed class DocCacheTool(IGrainFactory grains, ITokenCounter tokens, IDo
 
     public async Task<RelayReply> SearchAsync(JsonObject args)
     {
+        if (args["repositories"] is JsonArray targets) return await SearchAcrossAsync(args, targets);
         var repository = Text(args, "repositoryId");
         if (!Known(repository)) return NotConfigured(repositories.Count);
         var limit = args["limit"] is null ? RelayLimits.DefaultDocSearchResults : (int)Math.Clamp(Number(args, "limit", RelayLimits.DefaultDocSearchResults), 1, RelayLimits.MaxDocSearchResults);
-        var outcome = await Directory(repository).SearchAsync(Text(args, "query"), Optional(args, "spec"), Optional(args, "path"), limit, SearchTimeout);
+        var requested = args["path"] is null ? Math.Min(limit + 3, RelayLimits.MaxDocSearchResults) : limit;
+        var outcome = await Directory(repository).SearchAsync(Text(args, "query"), Optional(args, "spec"), Optional(args, "path"), requested, SearchTimeout);
         if (outcome.PathUnknown) return Error(NotFound, new { field = "path" });
         var items = new JsonArray();
         var reply = new JsonObject { ["repository"] = repository, ["hits"] = items };
         if (outcome.NotSearched > 0) { reply["partial"] = true; reply["notSearched"] = outcome.NotSearched; }
-        for (var index = 0; index < outcome.Hits.Length; index++)
+        for (var index = 0; index < Math.Min(limit, outcome.Hits.Length); index++)
         {
             var hit = outcome.Hits[index];
             items.Add(new JsonObject
@@ -67,10 +69,70 @@ public sealed class DocCacheTool(IGrainFactory grains, ITokenCounter tokens, IDo
                 ["score"] = Math.Round(hit.Score, 2), ["tokens"] = hit.Tokens, ["commit"] = Short(hit.Commit),
                 ["sourceCommit"] = hit.Commit, ["excerptAnchor"] = hit.ExcerptAnchor ?? hit.Anchor, ["snippetClipped"] = hit.SnippetClipped
             });
+            if (hit.MatchReason is { } reason) items[^1]!["matchReason"] = reason;
             if (Fits(reply)) continue;
             items.RemoveAt(items.Count - 1);
-            reply["more"] = outcome.Hits.Length - index;
+            reply["more"] = Math.Min(limit, outcome.Hits.Length) - index;
             break;
+        }
+        // Add only compact links to other matching documents after packing the requested sections.
+        if (items.Count == limit && outcome.Hits.Length > limit)
+        {
+            var seen = outcome.Hits.Take(limit).Select(hit => hit.Path).ToHashSet(StringComparer.Ordinal);
+            var related = new JsonArray();
+            reply["relatedDocuments"] = related;
+            foreach (var hit in outcome.Hits.Skip(limit))
+            {
+                if (!seen.Add(hit.Path)) continue;
+                related.Add(new JsonObject
+                {
+                    ["path"] = hit.Path, ["anchor"] = hit.Anchor, ["sourceCommit"] = hit.Commit,
+                    ["reason"] = hit.MatchReason ?? "also matches this query"
+                });
+                if (!Fits(reply)) { related.RemoveAt(related.Count - 1); break; }
+                if (related.Count == 2) break;
+            }
+            if (related.Count == 0) reply.Remove("relatedDocuments");
+        }
+        return Ok(reply);
+    }
+
+    // RelayRequestGuard has canonicalized and authorized the entire list before dispatch.
+    private async Task<RelayReply> SearchAcrossAsync(JsonObject args, JsonArray targets)
+    {
+        var names = targets.Select(n => n!.GetValue<string>()).ToArray();
+        if (names.Any(name => !Known(name))) return NotConfigured(repositories.Count);
+        var pages = await Task.WhenAll(names.Select(async name =>
+        {
+            var request = new JsonObject { ["repositoryId"] = name, ["query"] = Text(args, "query"),
+                ["spec"] = args["spec"]?.DeepClone(), ["limit"] = args["limit"]?.DeepClone() };
+            return await SearchAsync(request);
+        }));
+        foreach (var page in pages)
+            if (!page.Ok) return page;
+        var limit = (int)Math.Clamp(Number(args, "limit", RelayLimits.DefaultDocSearchResults), 1, RelayLimits.MaxDocSearchResults);
+        var results = pages.Select(page => JsonNode.Parse(page.DataJson)!.AsObject()).ToArray();
+        var items = new JsonArray();
+        var reply = new JsonObject { ["hits"] = items, ["repositories"] = targets.DeepClone() };
+        if (results.Any(page => page.ContainsKey("partial") || page.ContainsKey("more"))) reply["partial"] = true;
+        // BM25 scores from independent indexes have different scales. Interleave equal ranks in requested order.
+        for (int rank = 0; rank < limit; rank++)
+        {
+            foreach (var page in results)
+            {
+                var hits = page["hits"]!.AsArray();
+                if (rank >= hits.Count) continue;
+                var item = hits[rank]!.DeepClone().AsObject();
+                item["repository"] = Text(page, "repository");
+                items.Add(item);
+                if (!Fits(reply))
+                {
+                    items.RemoveAt(items.Count - 1);
+                    reply["partial"] = true;
+                    return Ok(reply);
+                }
+                if (items.Count == limit) return Ok(reply);
+            }
         }
         return Ok(reply);
     }

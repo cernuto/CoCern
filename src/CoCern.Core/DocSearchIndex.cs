@@ -125,11 +125,12 @@ public sealed class DocSearchIndex : IDisposable
 
     /// <summary>
     /// The best <paramref name="limit"/> hits over the files that pass <paramref name="spec"/>, <paramref name="path"/> and
-    /// <paramref name="include"/>, scored exactly as a document grain scores its own: BM25 scaled by the IDF-weighted coverage of the
+    /// <paramref name="include"/>. The lexical baseline uses BM25 scaled by the IDF-weighted coverage of the
     /// query's content terms, at most one hit per section (its best chunk) and <paramref name="limit"/> per file, then merged with
     /// <see cref="DocHit.Ranked"/>. Only the returned hits are highlighted.
     /// </summary>
-    public DocIndexResult Search(string query, string? spec, string? path, int limit, Func<string, bool>? include = null)
+    public DocIndexResult Search(string query, string? spec, string? path, int limit, Func<string, bool>? include = null,
+        ISentenceEmbeddings? embeddings = null, TimeSpan? semanticBudget = null)
     {
         IndexSearcher searcher;
         ImmutableDictionary<string, Indexed> docs;
@@ -154,12 +155,31 @@ public sealed class DocSearchIndex : IDisposable
             var inHeading = queryTerms.ToDictionary(term => term, term => Holders(searcher.IndexReader, DocQuery.Heading, term), StringComparer.Ordinal);
             var inBody = content.ToDictionary(term => term, term => Holders(searcher.IndexReader, DocQuery.Body, term), StringComparer.Ordinal);
             // A document grain took its own top 4 × limit chunks; so does each file here.
-            var collector = new PerPathCollector(Math.Max(limit, 1) * 4, matches.ContainsKey);
-            // Let Lucene skip excluded paths before collecting chunks, without changing the query's scores.
-            if (matches.Count < docs.Count)
-                searcher.Search(parsed, new Lucene.Net.Queries.TermsFilter(PathField, matches.Keys.Select(key => new BytesRef(key)).ToArray()), collector);
-            else
-                searcher.Search(parsed, collector);
+            var filter = matches.Count < docs.Count
+                ? new Lucene.Net.Queries.TermsFilter(PathField, matches.Keys.Select(key => new BytesRef(key)).ToArray()) : null;
+            PerPathCollector Collect(Query search)
+            {
+                var results = new PerPathCollector(Math.Max(limit, 1) * 4, matches.ContainsKey);
+                if (filter is null) searcher.Search(search, results);
+                else searcher.Search(search, filter, results);
+                return results;
+            }
+            var collector = Collect(parsed);
+            var approximate = new Dictionary<int, float>();
+            if (SearchAssist.Correction(analyzer, searcher.IndexReader, query, collector.Best.Count == 0) is { } corrected)
+            {
+                foreach (var (file, nearest) in Collect(corrected).Best)
+                {
+                    if (!collector.Best.TryGetValue(file, out var best)) collector.Best[file] = best = new();
+                    var exact = best.UnorderedItems.Select(i => i.Element).ToHashSet();
+                    foreach (var (doc, priority) in nearest.UnorderedItems)
+                    {
+                        // A different term can already match this chunk. Credit the corrected word too.
+                        if (!exact.Contains(doc)) best.Enqueue(doc, priority);
+                        approximate[doc] = priority.Score;
+                    }
+                }
+            }
             var hits = new List<DocHit>();
             foreach (var (file, best) in collector.Best)
             {
@@ -173,9 +193,11 @@ public sealed class DocSearchIndex : IDisposable
                     var body = BodyOf(section, part);
                     var coverage = total <= 0 ? 1f : (float)(weights.Where(weight => inHeading[weight.Key].Get(doc) || inBody[weight.Key].Get(doc)).Sum(weight => weight.Value) / total);
                     // The body rides in Snippet until the hits are chosen, so only returned hits are highlighted.
-                    candidates.Add(new(file, section.Anchor, section.HeadingPath, body, score * (CoverageFloor + (1 - CoverageFloor) * coverage * coverage),
+                    var correctedScore = approximate.GetValueOrDefault(doc);
+                    candidates.Add(new(file, section.Anchor, section.HeadingPath, body, Math.Max(score, correctedScore) * (CoverageFloor + (1 - CoverageFloor) * coverage * coverage),
                         section.Tokens, indexed.Commit, queryTerms.Any(term => inHeading[term].Get(doc)), coverage)
                     {
+                        MatchReason = correctedScore > 0 ? SearchAssist.TypoReason : null,
                         ExcerptAnchor = section.Anchor + DocumentGrain.ChunkSeparator + (part + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
                         ExcerptOffset = part == 0 ? Math.Min(section.HeadingLength, section.Chunks[0].Text.Length) : 0
                     });
@@ -185,9 +207,48 @@ public sealed class DocSearchIndex : IDisposable
                 matches[file] = own.Length;
                 hits.AddRange(own);
             }
+            if (SearchAssist.SemanticPass.Start(embeddings, query, semanticBudget) is { } pass)
+                RankByMeaning(pass, hits, docs, matches, limit);
             return new(DocHit.Ranked(hits).Take(limit).Select(hit => Snippet(highlighter, hit)).ToArray(), matches);
         }
         finally { searchers.Release(searcher); }
+    }
+
+    // Check the lexical leaders first, then look for paraphrases in the same authorized file snapshot.
+    private static void RankByMeaning(SearchAssist.SemanticPass pass, List<DocHit> hits,
+        ImmutableDictionary<string, Indexed> docs, Dictionary<string, int> matches, int limit)
+    {
+        var ranked = DocHit.Ranked(hits).Take(limit).ToArray();
+        var baseline = ranked.FirstOrDefault()?.Score ?? 1f;
+        foreach (var hit in ranked)
+        {
+            if (!pass.More) return;
+            var score = pass.Score(pass.Vector(hit.Heading, hit.Snippet));
+            if (score < .45) continue;
+            hits[hits.IndexOf(hit)] = hit with { Score = hit.Score * (1 + (float)score * .25f),
+                MatchReason = $"{hit.MatchReason ?? "BM25"} + semantic {score:P0}" };
+        }
+        var known = hits.Select(h => (h.Path, h.Anchor)).ToHashSet();
+        foreach (var file in matches.Keys)
+        {
+            var indexed = docs[file];
+            foreach (var section in indexed.Sections)
+            {
+                if (!pass.More) return;
+                if (section.Chunks.Count == 0 || known.Contains((file, section.Anchor))) continue;
+                var body = BodyOf(section, 0);
+                var score = pass.Score(pass.Vector(section.HeadingPath, body));
+                if (score < .55) continue;
+                hits.Add(new(file, section.Anchor, section.HeadingPath, body, baseline * (float)score * .75f,
+                    section.Tokens, indexed.Commit, false, 0)
+                {
+                    MatchReason = $"Semantic {score:P0}",
+                    ExcerptAnchor = section.Anchor + DocumentGrain.ChunkSeparator + "1",
+                    ExcerptOffset = Math.Min(section.HeadingLength, section.Chunks[0].Text.Length)
+                });
+                matches[file] = Math.Min(limit, matches[file] + 1);
+            }
+        }
     }
 
     /// <summary>BM25's inverse document frequency of a term over the index's chunks, from its rarer field.</summary>

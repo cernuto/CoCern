@@ -250,6 +250,8 @@ internal sealed class ReplyAddOns(Aggregates aggregates, ClaimComposer claims, S
         if (reply.Reply.Ok && call.Tool == RelayTools.TaskClaim && attention.Enabled) await CloseClaimedWorkAsync(call.Caller, call.Args, reply.Reply);
     }
 
+    internal SimilarTasks? Similarity { get; init; }
+
     /// <summary>Related work is looked up after the reply, off the claim's path; the items are offered from the next boundary.</summary>
     private Task LookUpRelatedWork(Outgoing reply)
     {
@@ -455,8 +457,8 @@ internal sealed class ReplyAddOns(Aggregates aggregates, ClaimComposer claims, S
 
     /// <summary>
     /// After a new task claim, searches the repository for tasks like it and raises, to the claiming session, <c>duplicate_warning</c>
-    /// for open look-alikes and <c>related_work</c> for completed ones, IDs only. A hit must match every word of the title or goal and
-    /// score at least <see cref="RelayLimits.RelatedWorkMinScore"/>, so one shared word is not enough. Both close when the claimed task
+    /// for open look-alikes and <c>related_work</c> for completed ones, IDs only. Strong all-word matches precede advisory title
+    /// matches on the same board. Both close when the claimed task
     /// completes. It runs after the claim reply, so any failure is ignored and the claim stands.
     /// </summary>
     private async Task RaiseRelatedWorkAsync(RelayCaller caller, JsonObject args, RelayReply claimed)
@@ -475,7 +477,18 @@ internal sealed class ReplyAddOns(Aggregates aggregates, ClaimComposer claims, S
             if (query.Length > RelayLimits.MaxSearchQueryLength) query = query[..RelayLimits.MaxSearchQueryLength];
             var board = Text(args, "boardId", "default");
             var hits = (await search.SearchAllWordsAsync(Text(args, "repositoryId"), Text(args, "sessionId"), query, [SearchKinds.Task], RelayLimits.MaxRelatedWorkHits + 1))
-                .Where(hit => (hit.DocId != taskId || (hit.BoardId ?? "default") != board) && hit.Score >= RelayLimits.RelatedWorkMinScore).ToArray();
+                .Where(hit => hit.DocId != taskId && (hit.BoardId ?? "default") == board && hit.Score >= RelayLimits.RelatedWorkMinScore).ToList();
+            if (Similarity is not null)
+            {
+                var workflow = task["workflow"] as JsonObject;
+                var descriptions = (workflow?["criteria"] as JsonArray)?.OfType<JsonObject>()
+                    .Take(4).Select(c => Text(c, "description")) ?? [];
+                var detail = $"{workflow?["packet"]?["target"]} {workflow?["packet"]?["resources"]} {workflow?["packet"]?["goal"]} {string.Join(' ', descriptions)}";
+                var matches = await Similarity.FindAsync(Text(args, "repositoryId"), query, null,
+                    RelayLimits.MaxRelatedWorkHits, CancellationToken.None, board, taskId, detail);
+                foreach (var match in matches.Where(m => m.Score >= .62))
+                    hits.Add(new(match.Task.Id, SearchKinds.Task, match.Task.Status, default, match.Reason, board, match.Score));
+            }
             async Task Raise(string kind, IEnumerable<SearchHit> found)
             {
                 var ids = found.Select(hit => hit.DocId).Distinct(StringComparer.Ordinal).Take(RelayLimits.MaxRelatedWorkHits).ToArray();

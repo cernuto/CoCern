@@ -36,7 +36,7 @@ public sealed class RelayApplication : IRelayApplication
 
     public RelayApplication(IGrainFactory grains, IMachineDirectory? machines = null, IActivitySink? activity = null, IFullTextSearch? search = null, AttentionOptions? attention = null, IAnalyticsTool? analytics = null, AnomalyOptions? anomaly = null, OrderOptions? orders = null, IDocCacheTools? docs = null,
         ITokenCounter? tokens = null, TokenOptions? tokenOptions = null, FeedbackRules? feedback = null, ITaskArchive? archive = null, IRelayObservationSource? observations = null, IAdminTools? admin = null, Func<string, string?>? canonicalRepository = null, ISessionContextCatalog? contextCatalog = null,
-        ISourceEvidenceReader? evidenceReader = null)
+        ISourceEvidenceReader? evidenceReader = null, ISentenceEmbeddings? embeddings = null)
     {
         // A turned-off feature answers for itself, so no call site checks for it.
         aggregates = new(grains, archive);
@@ -54,14 +54,15 @@ public sealed class RelayApplication : IRelayApplication
         guard = new(aggregates, incarnation, canonicalRepository);
         actions = new(aggregates);
         var machineDirectory = machines ?? new MachineDirectory(grains);
+        var similar = search is ITaskCandidateSource source ? new SimilarTasks(source, embeddings) : null;
         router = new(aggregates, claims,
             new SessionTools(aggregates, standing, attentionOptions, anomaly, docTools, searchOn: search is not null, analyticsOn: analytics is not null && !ReferenceEquals(analytics, AnalyticsTool.Off)),
             new StatusTools(aggregates, standing, attentionOptions, orders, telemetry),
             new MessageTools(aggregates, machineDirectory, attentionOptions, telemetry, incarnation, observations),
             new PeerTools(aggregates, machineDirectory, incarnation),
-            new SearchTools(search, analytics ?? AnalyticsTool.Off),
+            new SearchTools(search, analytics ?? AnalyticsTool.Off) { Similarity = similar },
             docTools, admin ?? AdminTools.Off, new SessionContextTools(grains, contextCatalog, tokens, canonicalRepository, evidenceReader: evidenceReader));
-        addOns = new(aggregates, claims, standing, guard, tokenStatus, attentionOptions, search, telemetry, counter, tokenOptions ?? new(), observations);
+        addOns = new(aggregates, claims, standing, guard, tokenStatus, attentionOptions, search, telemetry, counter, tokenOptions ?? new(), observations) { Similarity = similar };
     }
 
     /// <summary>Reads the open target session's tool settings for an authenticated administrator.</summary>

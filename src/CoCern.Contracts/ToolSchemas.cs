@@ -40,11 +40,11 @@ internal static class ToolSchemas
             RelayTools.StandingPropose => ["line", "grant", "goalTaskId"],
             RelayTools.RecordDecision => ["proposalId", "taskId", "expectedVersion", "participants", "expiresAt"],
             RelayTools.StandingPut => ["lines", "grants", "remove", "approve", "settings"],
-            RelayTools.Search => ["kinds"],
+            RelayTools.Search => ["kinds", "status", "similar"],
             RelayTools.AttentionRespond => ["itemId", "itemIds", "until"],
             RelayTools.AnalyticsQuery => ["params", "sql", "reports", "ifNoneMatch", "includeDetails"],
             RelayTools.OrderPut => ["expiresAt", "expectedRevision"],
-            RelayTools.DocSearch => ["query", "repository", "spec", "path"],
+            RelayTools.DocSearch => ["query", "repository", "repositories", "spec", "path"],
             RelayTools.DocSection => ["repository", "maxTokens", "expectedCommit"],
             RelayTools.DocSync => ["branch"],
             RelayTools.ConnectApp => ["admin"],
@@ -80,6 +80,8 @@ internal static class ToolSchemas
             properties.Remove("requestId");
             properties["query"] = new { type = "string" };
             properties["kinds"] = new { type = "array", items = new { type = "string" } };
+            properties["status"] = new { type = "string" };
+            properties["similar"] = new { type = "boolean", description = "Suggest similar tasks." };
         }
         // Attention answers are advertised by type; InputSchema gives the ID bound and the until format.
         if (tool.Name == RelayTools.AttentionRespond)
@@ -122,7 +124,7 @@ internal static class ToolSchemas
         {
             if (!tool.IsMutation) properties.Remove("requestId");
             properties.Remove("sessionId"); properties.Remove("sessionToken");
-            foreach (var field in properties.Keys.Where(field => field is not ("repositoryId" or "requestId" or "maxTokens" or "expectedCommit")).ToArray())
+            foreach (var field in properties.Keys.Where(field => field is not ("repositoryId" or "requestId" or "maxTokens" or "expectedCommit" or "repositories")).ToArray())
                 properties[field] = new { type = "string", description = CompactDoc(tool.Name, field) };
         }
         // Administrator-only tools are listed only beside every worker tool, which already describes the envelope, so they advertise it by
@@ -370,6 +372,7 @@ internal static class ToolSchemas
                 properties["approve"] = StandingIds("Pending proposal IDs to approve.");
                 properties["settings"] = new { type = "object", properties = new { requireResources = new { type = "boolean", description = "Refuse ready without packet.resources." } }, additionalProperties = false, description = "Board settings." }; break;
             case RelayTools.Search:
+                properties["similar"] = new { type = "boolean", description = "Also rank similar task titles. Use status completed to find prior solutions." };
                 properties["query"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxSearchQueryLength, description = "Words to find; each space-separated chunk is one phrase. Search syntax is read as plain words." };
                 properties["kinds"] = new { type = "array", items = new { type = "string", @enum = SearchKinds.All }, maxItems = SearchKinds.All.Count, uniqueItems = true, description = "Kinds to search; default all." };
                 properties["status"] = new { type = "string", maxLength = RelayLimits.MaxSearchStatusLength, description = "Only hits with this status, such as ready, blocked or completed." };
@@ -421,6 +424,7 @@ internal static class ToolSchemas
             case RelayTools.OrderRemove:
                 properties["orderId"] = OrderId(); break;
             case RelayTools.DocSearch:
+                properties["repositories"] = new { type = "array", items = new { type = "string" }, minItems = 1, maxItems = 4, uniqueItems = true, description = "Search these authorized repositories together." };
                 properties["query"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxDocQueryLength, description = "Words to find, read as plain words. Omit to list the repositories with docs you may read." };
                 properties["repository"] = DocRepository();
                 properties["spec"] = new { type = "string", minLength = 1, maxLength = RelayLimits.MaxDocSpecLength, description = "Only documents of this spec." };

@@ -45,7 +45,7 @@ public interface IDocSearchGrain : IGrainWithStringKey
 /// Searches are <see cref="ReadOnlyAttribute"/> and run side by side; nothing is persisted, so a deactivated index is built again on next use.
 /// </summary>
 [GrainType("cocern.docsearch")]
-public sealed class DocSearchGrain(IDocSource source, ITokenCounter tokens) : Grain, IDocSearchGrain
+public sealed class DocSearchGrain(IDocSource source, ITokenCounter tokens, ISentenceEmbeddings? embeddings = null) : Grain, IDocSearchGrain
 {
     private enum Loaded { Indexed, Empty, Failed }
 
@@ -93,6 +93,7 @@ public sealed class DocSearchGrain(IDocSource source, ITokenCounter tokens) : Gr
         var candidates = docs.Values.Where(doc => (path is null || doc.Path == path) && (spec is null || doc.Spec == spec)).OrderBy(doc => doc.Path, StringComparer.Ordinal).ToArray();
         var batch = new Batch();
         var pending = candidates.Select(doc => Ensure(doc, batch)).OfType<Load>().ToArray();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try { await Task.WhenAll(pending.Select(load => load.Task)).WaitAsync(timeout); }
         catch (TimeoutException) { /* Past the search timeout: search what has loaded; the rest keep loading. */ }
         // A file answers once its read finished, even with nothing to index (a refused read keeps what it held, as a document grain does).
@@ -101,7 +102,7 @@ public sealed class DocSearchGrain(IDocSource source, ITokenCounter tokens) : Gr
         // Reads that finished while others still run are staged: index them now, so every answered file is searched at what it read.
         IndexStaged();
         // The candidates already applied spec and path from the directory's entries, which a same-content patch may have changed.
-        var result = index!.Search(query, null, null, limit, answered.Contains);
+        var result = index!.Search(query, null, null, limit, answered.Contains, embeddings, timeout - System.Diagnostics.Stopwatch.GetElapsedTime(started));
         var searched = candidates.Where(doc => answered.Contains(doc.Path)).Select(doc => new DocPathMatches(doc.Path, result.Matches.GetValueOrDefault(doc.Path))).ToArray();
         var peak = pending.Select(load => load.Batch.Peak).DefaultIfEmpty(0).Max();
         return new(new(result.Hits, candidates.Length, candidates.Length - answered.Count, false, peak), searched, TakeFellBack());

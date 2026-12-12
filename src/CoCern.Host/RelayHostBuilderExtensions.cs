@@ -100,10 +100,12 @@ public static class RelayHostBuilderExtensions
                 admin: services.GetRequiredService<IAdminTools>(),
                 canonicalRepository: services.GetRequiredService<RepositoryCatalog>().Find,
                 contextCatalog: services.GetService<ISessionContextCatalog>(),
-                evidenceReader: services.GetService<ISourceEvidenceReader>()));
+                evidenceReader: services.GetService<ISourceEvidenceReader>(),
+                embeddings: services.GetService<ISentenceEmbeddings>()));
         }));
         // One shared tokenizer for every token count; it loads its vocabulary on first use.
         builder.Services.AddSingleton<ITokenCounter, O200kTokenCounter>();
+        builder.Services.AddSingleton<ISentenceEmbeddings, LocalSentenceEmbeddings>();
         builder.Services.AddSingleton<SessionContextTools>(services => new(services.GetRequiredService<Orleans.IGrainFactory>(),
             services.GetService<ISessionContextCatalog>(), services.GetRequiredService<ITokenCounter>(), services.GetRequiredService<RepositoryCatalog>().Find,
             services.GetService<IActivitySink>(), services.GetService<ISourceEvidenceReader>()));

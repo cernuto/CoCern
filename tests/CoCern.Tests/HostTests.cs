@@ -365,8 +365,8 @@ public class HostTests
         var carol = Data(await host.Call(client, "session_open", new { repositoryId = "other", requestId = "search-carol" }));
         string Id(JsonElement session) => session.GetProperty("sessionId").GetString()!;
         string Token(JsonElement session) => session.GetProperty("sessionToken").GetString()!;
-        Assert.True((await host.Call(client, "task_update", new { repositoryId = "repo", requestId = "search-t1", sessionId = Id(alice), sessionToken = Token(alice), taskId = "T-1", expectedVersion = 0, notes = "refresh timeout after idle" })).GetProperty("ok").GetBoolean());
-        Assert.True((await host.Call(client, "task_update", new { repositoryId = "other", requestId = "search-x1", sessionId = Id(carol), sessionToken = Token(carol), taskId = "X-1", expectedVersion = 0, notes = "refresh timeout elsewhere" })).GetProperty("ok").GetBoolean());
+        Assert.True((await host.Call(client, "task_update", new { repositoryId = "repo", requestId = "search-t1", sessionId = Id(alice), sessionToken = Token(alice), taskId = "T-1", expectedVersion = 0, patch = new { title = "Database connection timeout" }, notes = "refresh timeout after idle" })).GetProperty("ok").GetBoolean());
+        Assert.True((await host.Call(client, "task_update", new { repositoryId = "other", requestId = "search-x1", sessionId = Id(carol), sessionToken = Token(carol), taskId = "X-1", expectedVersion = 0, patch = new { title = "Database connection timeout" }, notes = "refresh timeout elsewhere" })).GetProperty("ok").GetBoolean());
         await host.Call(client, "send_message", new { repositoryId = "repo", requestId = "search-private", sessionId = Id(alice), sessionToken = Token(alice), recipientSessionId = Id(bob), text = "refresh plan for bob only" });
         for (var retry = 0; retry < 40 && Data(await host.Call(client, "check_inbox", SessionArgs(bob))).GetProperty("items").GetArrayLength() == 0; retry++) await Task.Delay(100);
 
@@ -384,6 +384,13 @@ public class HostTests
         // Another session's inbox and another repository's tasks are never found.
         Assert.Equal(new[] { "task:T-1" }, await Search("repo", alice));
         Assert.Equal(new[] { "task:X-1" }, await Search("other", carol));
+        // Even an equally good match in a different authorized repository must stay outside the session boundary.
+        var suggested = Data(await host.Call(client, "search", new
+        {
+            repositoryId = "repo", sessionId = Id(alice), sessionToken = Token(alice),
+            query = "database conection timeout", similar = true, kinds = new[] { "task" }
+        }));
+        Assert.Equal("T-1", Assert.Single(suggested.GetProperty("similarTasks").EnumerateArray()).GetProperty("taskId").GetString());
 
         async Task<(HttpStatusCode Status, string Code)> Refused(object arguments)
         {

@@ -14,6 +14,8 @@ namespace CoCern.Core;
 /// </summary>
 internal sealed class SearchTools(IFullTextSearch? search, IAnalyticsTool analytics)
 {
+    internal SimilarTasks? Similarity { get; init; }
+
     /// <summary>
     /// Full-text search over committed state, as the verified session (checked before dispatch): the request's repository plus that
     /// session's own inbox. The reply is compact: per hit its ID, kind, status, date and snippet, and its board when not default. The
@@ -41,6 +43,32 @@ internal sealed class SearchTools(IFullTextSearch? search, IAnalyticsTool analyt
             items.Add(item);
         }
         var reply = new JsonObject { ["hits"] = items };
+        if (Similarity is not null && (kinds.Length == 0 || kinds.Contains(SearchKinds.Task)) &&
+            (args["similar"]?.GetValue<bool>() == true || items.Count == 0 && TextSimilarity.PlainWords(Text(args, "query"))))
+        {
+            try
+            {
+                var matches = await Similarity.FindAsync(Text(args, "repositoryId"), Text(args, "query"), status,
+                    limit, cancellationToken);
+                var suggestions = new JsonArray();
+                foreach (var match in matches)
+                {
+                    var task = match.Task;
+                    suggestions.Add(new JsonObject
+                    {
+                        ["taskId"] = task.Id, ["boardId"] = task.Board, ["title"] = task.Title, ["status"] = task.Status,
+                        ["score"] = Math.Round(match.Score, 3), ["reason"] = match.Reason
+                    });
+                }
+                if (suggestions.Count > 0) reply["similarTasks"] = suggestions;
+                while (suggestions.Count > 0 && Encoding.UTF8.GetByteCount(reply.ToJsonString()) > RelayLimits.MaxSearchReplyBytes)
+                {
+                    suggestions.RemoveAt(suggestions.Count - 1);
+                    if (suggestions.Count == 0) reply.Remove("similarTasks");
+                }
+            }
+            catch (Exception exception) when (Aggregates.IsStoreFault(exception)) { /* Keep the FTS results. */ }
+        }
         while (items.Count > 0 && Encoding.UTF8.GetByteCount(reply.ToJsonString()) > RelayLimits.MaxSearchReplyBytes)
         {
             items.RemoveAt(items.Count - 1);

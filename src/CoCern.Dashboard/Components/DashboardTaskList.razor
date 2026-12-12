@@ -1,7 +1,7 @@
 <h2>@Repository / @Board</h2>
 @if (notice is null && connection is { } insightsConnection)
 {
-    <TaskInsightsView @key="(insightsConnection, Repository, Board)" Connection="insightsConnection" Link="TaskLink" />
+    <TaskInsightsView @key="(insightsConnection, Repository, Board)" Connection="insightsConnection" Link="TaskLink" Tasks="rows.Values" />
 }
 @if (!BriefOnly && notice is null && connection is { } reviewConnection)
 {

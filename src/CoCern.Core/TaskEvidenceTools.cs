@@ -119,7 +119,8 @@ internal sealed class TaskEvidenceTools(ISourceEvidenceReader? reader)
                 pairs.Add(new JsonObject
                 {
                     ["taskId"] = first.Id, ["otherTaskId"] = second.Id, ["shared"] = shared,
-                    ["paths"] = paths, ["partial"] = first.Truncated || second.Truncated
+                    ["paths"] = paths, ["partial"] = first.Truncated || second.Truncated,
+                    ["pathJaccard"] = Math.Round((double)shared / (first.Paths.Count + second.Paths.Count - shared), 3)
                 });
             }
         }

@@ -23,6 +23,7 @@ public sealed class SessionContextGrain([PersistentState("session_context", "rel
     protected override string Kind => AggregateKinds.SessionContext;
     private SessionContextIndex? index;
     private readonly IActivitySink? activity = services.GetService(typeof(IActivitySink)) as IActivitySink;
+    private readonly ISentenceEmbeddings? embeddings = services.GetService(typeof(ISentenceEmbeddings)) as ISentenceEmbeddings;
 
     public override async Task<RelayReply> ExecuteAsync(RelayCaller caller, string operation, string argumentsJson)
     {
@@ -84,7 +85,7 @@ public sealed class SessionContextGrain([PersistentState("session_context", "rel
         {
             if (index is null)
             {
-                var staged = new SessionContextIndex(tokens);
+                var staged = new SessionContextIndex(tokens, embeddings);
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var rebuilt = false;
                 try { staged.Apply(state); index = staged; rebuilt = true; }

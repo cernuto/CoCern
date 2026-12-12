@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using CoCern.Contracts;
 using CoCern.Domain.State;
 using static CoCern.Domain.Replies;
 using static CoCern.Domain.TaskDashboardSummary;
@@ -99,29 +100,65 @@ internal static class TaskInsights
                 Passed || result == "passed", Failed || result == "failed");
     }
 
+    private sealed record CriterionSample(string TaskId, string Description, string[] Words);
+    private sealed record CriterionMatch(string Here, string OtherTask, string There, double Score);
+
+    // Keep the exact conflict scan complete. Bound the separate wording comparison and report its coverage.
+    private static Dictionary<string, CriterionMatch> CompareCriteria(List<CriterionSample> sample)
+    {
+        var best = new Dictionary<string, CriterionMatch>(StringComparer.Ordinal);
+        for (var i = 0; i < sample.Count; i++)
+        {
+            var left = sample[i];
+            for (var j = i + 1; j < sample.Count; j++)
+            {
+                var right = sample[j];
+                if (left.TaskId == right.TaskId || StringComparer.OrdinalIgnoreCase.Equals(left.Description, right.Description)) continue;
+                var score = TextSimilarity.Overlap(left.Words, right.Words);
+                if (score < .55 || score <= (best.GetValueOrDefault(left.TaskId)?.Score ?? 0)) continue;
+                best[left.TaskId] = new(left.Description, right.TaskId, right.Description, score);
+            }
+        }
+        return best;
+    }
+
     private static RelayReply Children(BoardState board, string parent, JsonObject args)
     {
         var children = board.Tasks.Where(t => ParentOf(board, t) == parent)
             .OrderBy(t => t.TaskId, StringComparer.Ordinal).ToArray();
         var outcomes = new Dictionary<string, Outcomes>(StringComparer.OrdinalIgnoreCase);
+        var sample = new List<CriterionSample>();
+        var descriptions = 0;
         // Missing descriptions form their own group, distinct from empty text.
         var missing = default(Outcomes);
         var openCriteria = 0;
         foreach (var child in children)
         {
+            var taken = 0;
             foreach (var item in Criteria(child))
             {
+                var text = String(item["description"])?.Trim();
+                if (!string.IsNullOrEmpty(text))
+                {
+                    descriptions++;
+                    if (sample.Count < 96 && taken < 8 && TextSimilarity.Tokens(text) is { Length: >= 2 and <= 32 } words)
+                    {
+                        sample.Add(new(child.TaskId, text, words));
+                        taken++;
+                    }
+                }
                 if (NeedsReview(item)) openCriteria++;
                 var result = String(item["result"]);
                 if (result is not ("passed" or "failed")) continue;
-                if (String(item["description"])?.Trim() is { } description)
-                    outcomes[description] = outcomes.GetValueOrDefault(description).Include(child.TaskId, result);
+                if (text is not null)
+                    outcomes[text] = outcomes.GetValueOrDefault(text).Include(child.TaskId, result);
                 else
                     missing = missing.Include(child.TaskId, result);
             }
         }
         bool Disputed(JsonObject item) => String(item["description"])?.Trim() is { } description
             ? outcomes.GetValueOrDefault(description).Disputed : missing.Disputed;
+        var matches = CompareCriteria(sample);
         var rows = children.Select(task =>
         {
             var result = Digest(board, task);
@@ -133,12 +170,19 @@ internal static class TaskInsights
             result["evidence"] = Clip(String((issue ?? open ?? items.FirstOrDefault())?["evidenceRef"]));
             result["criteria"] = items.Length;
             result["passed"] = items.Count(c => String(c["result"]) == "passed");
+            if (matches.TryGetValue(task.TaskId, out var match))
+                result["similarCriterion"] = new JsonObject
+                {
+                    ["description"] = Clip(match.Here), ["taskId"] = match.OtherTask,
+                    ["otherDescription"] = Clip(match.There), ["overlapPercent"] = (int)Math.Round(match.Score * 100)
+                };
             return result;
         });
         return WithSummary(board, Page(rows, args), new JsonObject
         {
             ["completed"] = children.Count(TaskArchiving.IsFinished), ["blocked"] = children.Count(t => t.Workflow?.State == "blocked"),
-            ["openCriteria"] = openCriteria, ["disputedCriteria"] = outcomes.Values.Count(o => o.Disputed) + (missing.Disputed ? 1 : 0)
+            ["openCriteria"] = openCriteria, ["disputedCriteria"] = outcomes.Values.Count(o => o.Disputed) + (missing.Disputed ? 1 : 0),
+            ["comparedDescriptions"] = sample.Count, ["descriptions"] = descriptions
         });
     }
 

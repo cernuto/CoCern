@@ -82,12 +82,18 @@ Run one hub on your PC and connect the apps you use. Add other PCs when you need
 - **Next-work offers.** A chat can request the next eligible task with `includeNextWork: true`, including when reporting task completion.
 - **Attention.** At most one bounded attention offer per reply. Urgent items and wake-enabled direct messages can trigger a wake, subject to reachability, busy-chat checks and rate limits.
 - **Standing rules.** A board's approved instructions and active grants, delivered at session open and again only when the revision changes. Pending proposals deliver nothing; approve or dismiss them on the dashboard.
-- **Search.** Tasks, notes and messages, by keyword (SQLite full-text search).
+- **Search.** Find tasks, notes and your unread messages by keyword. Compare a draft with existing work, find similar completed tasks, and search committed documentation across authorized repositories. [Search and suggestions](docs/reference.md#search) works without a model. [Local sentence embeddings](docs/local-embeddings.md) optionally add matches based on meaning.
 - **Document cache.** Your repositories' docs (Markdown, text, OpenAPI), searchable by section: configured repositories and Git clones discovered under the configured roots, within depth and capacity limits. Registered chat checkouts can also be discovered when they are under those roots. Each repository's docs are one Lucene.Net index, kept in memory by an Orleans grain: built at the first search, ranked with BM25, patched by each sync, and eligible for idle deactivation after 30 minutes by default. Reading a section loads only that file. Synced from git commits, never your working tree, so a chat reads another repository's docs without its checkout (`doc_search` with `repository`; no `query` lists the repositories), while Grep stays fresher for its own. Indexing reads paths available to the hub; joining a PC does not automatically make its local files available for document indexing.
 - **DuckDB analytics.** By default, the hub snapshots the board and activity into DuckDB every hour. Administrator queries read that separate snapshot; creating it reads the live SQLite database. Snapshot reports cover delegation and standing instruction outcomes, tokens and calls per task, blocked time, repeated claim refusals, board-read rule follow-up, noisy tools and usage coverage; a separate Test effort report reads a precomputed file. Token estimates describe MCP traffic, not model billing. Noisiest tools separates reported model-facing calls from background readers; older unmarked calls stay unknown. Configured anomaly checks can notify managers when their thresholds and minimum sample counts are met; the default growth threshold is twice the baseline.
 - **Live dashboard.** Sessions, requests, logs and rules in the browser, plus one-click setup.
 
 </details>
+
+## Avoid repeating work
+
+On **Tasks**, enter a draft title and choose **Check for duplicates**. Open the closest active or completed tasks to compare their scope and evidence. A match never changes a task or transfers a claim.
+
+In a chat, try “Find completed tasks about SQLite timeouts, then check our retained decisions and committed docs before proposing a fix.” Search results include references you can follow to the original work.
 
 ## Investigate a change
 

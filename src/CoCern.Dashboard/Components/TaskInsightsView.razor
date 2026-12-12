@@ -5,6 +5,24 @@
 <section class="task-insights" aria-label="@(Parent is null ? "Source investigation" : "Delegated work")">
     @if (Parent is null)
     {
+        <form @onsubmit="CheckDraft" @onsubmit:preventDefault>
+            <label>Draft task title <input @bind="draftTitle" @bind:event="oninput" @bind:after="ClearDraftMatches" placeholder="What are you planning to do?" maxlength="256" required /></label>
+            <button type="submit" disabled="@string.IsNullOrWhiteSpace(draftTitle)">Check for duplicates</button>
+        </form>
+        @if (draftMatches is { } matches)
+        {
+            <p role="status">@(matches.Length == 0 ? "No similar title found on this board." : "Closest titles on this board at the time of the check.") No task was created.</p>
+            <p class="muted">Shows up to five matches with at least 45% title similarity. Check the goal and scope before deciding whether to reuse work.</p>
+            @foreach (var match in matches)
+            {
+                <article>
+                    <a href="@Link(match.Task.TaskId)">@match.Task.TaskId</a>
+                    <strong>@match.Task.Title</strong>
+                    <span> · @match.Reason · @(match.Task.WorkflowState == "completed" ? "Prior completion" : "Possible duplicate")</span>
+                </article>
+            }
+            <button type="button" @onclick="ClearDraftMatches">Close title results</button>
+        }
         <form @onsubmit="LookupAsync" @onsubmit:preventDefault>
             <label>Revision or file <input @bind="input" placeholder="Commit, path or path:line" maxlength="300" required /></label>
             <button type="submit" disabled="@busy">Find related tasks</button>
@@ -43,6 +61,10 @@
         {
             <h4>Direct assignments · @summary.GetProperty("completed") of @total complete</h4>
             <p>@summary.GetProperty("blocked") blocked · @summary.GetProperty("openCriteria") criteria to review · @summary.GetProperty("disputedCriteria") conflicting results</p>
+            @if (summary.TryGetProperty("comparedDescriptions", out var compared))
+            {
+                <p class="muted">Checked @compared of @summary.GetProperty("descriptions") descriptions for similar wording. Only exact criterion text with opposing results on different tasks counts as a conflict.</p>
+            }
         }
         @foreach (var item in data.GetProperty("items").EnumerateArray())
         {
@@ -60,6 +82,12 @@
                     {
                         <strong>@Value(item, "title")</strong> <span>@Value(item, "state") · @Value(item, "actor")</span>
                         @if (item.TryGetProperty("criteria", out var count)) { <span> · @item.GetProperty("passed") of @count passed</span> }
+                        @if (item.TryGetProperty("similarCriterion", out var similar) && Value(similar, "taskId") is { } related)
+                        {
+                            <p><strong>Similar wording</strong> · @similar.GetProperty("overlapPercent")% word overlap</p>
+                            <p>@Value(similar, "description")</p>
+                            <p>Compare with <a href="@Link(related)">@related</a> · @Value(similar, "otherDescription")</p>
+                        }
                         @foreach (var (field, label) in Details)
                         {
                             @if (Value(item, field) is { Length: > 0 } detail) { <p><strong>@label</strong> @detail</p> }
@@ -81,6 +109,15 @@
     [Parameter, EditorRequired] public HubConnection Connection { get; set; } = null!;
     [Parameter, EditorRequired] public Func<string, string> Link { get; set; } = null!;
     [Parameter] public string? Parent { get; set; }
+    [Parameter] public IEnumerable<DashboardBoardRow> Tasks { get; set; } = [];
+
+    private string draftTitle = "";
+    private TaskMatch[]? draftMatches;
+    private void ClearDraftMatches() => draftMatches = null;
+    private void CheckDraft() => draftMatches = Tasks.Select(row => TaskMatch.Compare(row, draftTitle, null))
+        .OfType<TaskMatch>().OrderByDescending(m => m.Score)
+        .ThenBy(m => m.Task.WorkflowState == "completed").ThenByDescending(m => m.Task.UpdatedAt)
+        .ThenBy(m => m.Task.TaskId, StringComparer.Ordinal).Take(5).ToArray();
 
     private static readonly (string, string)[] Details =
     [

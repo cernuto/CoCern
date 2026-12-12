@@ -9,6 +9,7 @@ internal sealed class IncidentSignals
     private const int MaxSignals = 10_000;
     private const int MaxGroups = 16;
     private const int MaxTasks = 5;
+    private const string UsageWarning = "High relay usage without a task update";
     private readonly List<Signal> samples = [];
     private bool truncated;
 
@@ -48,7 +49,13 @@ internal sealed class IncidentSignals
         public string Cause { get; } = cause;
         public DateTimeOffset Last { get; set; } = first.At;
         public int Count { get; set; } = 1;
-        public DateTimeOffset? Recovered { get; set; }
+        public DateTimeOffset? Recovered { get; private set; }
+        public string Observation { get; private set; } = "";
+        public void Recover(DateTimeOffset at, string observation)
+        {
+            Recovered = at;
+            Observation = observation;
+        }
         public bool Checkpoint { get; set; }
         public bool Handoff { get; set; }
         public bool HandoffObserved { get; set; }
@@ -89,9 +96,11 @@ internal sealed class IncidentSignals
         var checkpoint = new Shadow("Suggest a checkpoint");
         var handoff = new Shadow("Suggest handoff or reassignment");
         var groups = new List<DashboardIncident>();
+        var latestOpen = new Dictionary<(string Repository, string Cause), Episode>();
         foreach (var group in episodes.GroupBy(e => (e.First.Repository, e.Cause)))
         {
             var open = group.Count(e => e.Recovered is null);
+            if (open > 0) latestOpen[group.Key] = group.Where(e => e.Recovered is null).MaxBy(e => e.First.At)!;
             var count = group.Count();
             if (count > 1) duplicate.Add(open == count ? null : open == 0);
             foreach (var episode in group)
@@ -114,7 +123,27 @@ internal sealed class IncidentSignals
         }
         return new(samples.Count, truncated, groups.Count,
             groups.OrderByDescending(g => g.Open > 0).ThenByDescending(g => g.Occurrences).ThenByDescending(g => g.LastSeen)
-                .Take(MaxGroups).ToArray(), [duplicate.Result(), checkpoint.Result(), handoff.Result()]);
+                .Take(MaxGroups).Select(g => latestOpen.TryGetValue((g.RepositoryId, g.Cause), out var current)
+                    ? g with { Recoveries = EarlierRecoveries(current, episodes) } : g).ToArray(),
+            [duplicate.Result(), checkpoint.Result(), handoff.Result()]);
+    }
+
+    // Only compare the displayed groups. A matching failure code or tool is context, never a retry instruction.
+    private static DashboardRecoveryExample[] EarlierRecoveries(Episode current, List<Episode> episodes)
+    {
+        int Match(Episode other)
+        {
+            if (other.Cause == current.Cause) return 3;
+            if (current.First.Kind != "call" || other.First.Kind != "call" ||
+                other.Cause == UsageWarning || current.Cause == UsageWarning) return 0;
+            if (current.First.Code.Length > 0 && other.First.Code == current.First.Code) return 2;
+            return current.First.Tool.Length > 0 && other.First.Tool == current.First.Tool ? 1 : 0;
+        }
+        return episodes.Where(e => e.First.Repository == current.First.Repository && e.Recovered < current.First.At)
+            .Select(e => (Episode: e, Rank: Match(e))).Where(m => m.Rank > 0)
+            .OrderByDescending(m => m.Rank).ThenByDescending(m => m.Episode.Recovered).Take(2)
+            .Select(m => new DashboardRecoveryExample(m.Rank switch { 3 => "Same cause", 2 => "Same failure code", _ => "Same tool" },
+                m.Episode.Cause, m.Episode.Recovered!.Value, m.Episode.Observation, TaskExample(m.Episode.First))).ToArray();
     }
 
     private static DashboardIncidentTask? TaskExample(Signal first)
@@ -184,19 +213,19 @@ internal sealed class IncidentSignals
             {
                 streaks.Remove(s.Session);
                 if (errors.Remove(key, out var resolved))
-                    foreach (var prior in resolved.Values) prior.Recovered = s.At;
+                    foreach (var prior in resolved.Values) prior.Recover(s.At, "The same tool succeeded");
                 if (s.State is "ready" or "completed")
                 {
                     foreach (var prior in blockers.Values)
                     {
                         prior.Handoff |= s.At - prior.First.At >= TimeSpan.FromMinutes(30);
-                        prior.Recovered = s.At;
+                        prior.Recover(s.At, s.State == "ready" ? "The task returned to ready" : "The task completed");
                     }
                     blockers.Clear();
                 }
                 if (s.State == "completed")
                 {
-                    foreach (var e in errors.Values.SelectMany(map => map.Values)) e.Recovered = s.At;
+                    foreach (var e in errors.Values.SelectMany(map => map.Values)) e.Recover(s.At, "The task completed");
                     errors.Clear();
                     streaks.Clear();
                 }
@@ -227,7 +256,7 @@ internal sealed class IncidentSignals
                 if (warning is not null)
                 {
                     warning.HandoffObserved = signal.Kind == "task_handoff";
-                    warning.Recovered = signal.At;
+                    warning.Recover(signal.At, warning.HandoffObserved ? "A handoff was recorded" : "A milestone was recorded");
                 }
                 warning = null;
                 calls = 0;
@@ -238,7 +267,7 @@ internal sealed class IncidentSignals
             calls++;
             tokens += signal.Tokens;
             if (calls < 8 || tokens < 12_000) continue;
-            warning = new(signal with { Target = null }, "High relay usage without a task update") { Checkpoint = true };
+            warning = new(signal with { Target = null }, UsageWarning) { Checkpoint = true };
             episodes.Add(warning);
         }
     }

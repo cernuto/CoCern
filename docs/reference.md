@@ -233,6 +233,8 @@ Record up to 32 full SHA strings in `workflow.commits` and the reason for the ch
 
 ### Retained evidence and decision reminders
 
+When a retained search returns matching entries, inspect any `suggestions` alongside the hits. A `consolidate` suggestion identifies possible repetition. A `review_decisions` suggestion flags similar decisions with opposing words or negation. Compare both recorded versions in the indicated generation. They may apply to different circumstances. Nothing merges, deletes or overrides a decision automatically.
+
 A retained entry upsert can include the same `source` object with a required path. Pinned manifest entries, selected entry parts and search hits show whether the source file is unchanged, modified, deleted or unknown. The comparison uses the whole file. A change outside the cited lines can also trigger a recheck. Missing history and checks that exceed the shared read budget stay unknown.
 
 For a decision, add `"reopenIf":{"sourceChanged":true,"onOrAfter":"2027-01-15","reason":"Reassess the retry limit after the rollout"}`. Either a changed or deleted source file or reaching the UTC date makes `reconsideration` read `due`. The other states are `watching`, `manual` for a reason alone and `unknown` when the file cannot be compared. Source monitoring requires `source`. These reminders are evaluated on read. They never reopen tasks or renew approvals.
@@ -256,7 +258,7 @@ On a completed task the signed-in operator can record or revise an outcome, corr
 
 The write checks the task version. If the target, criteria or commits later change while the task stays completed, an earlier assessment can still appear current and affect assignment suggestions. Compare it with the revised work and update the assessment when needed. After an uncertain save, reread `outcomes` before submitting another correction.
 
-Assignment suggestions on open tasks rank reachable repository chats with current wake evidence. They consider observed turns, active claims, related work by matching target or shared title terms, accepted work among assessed completions and unread messages. Counts reflect the current board and recorded worker identity. Older or archived work may be absent. The Manager still checks tools, device availability and permissions and chooses the assignment.
+Assignment suggestions on open tasks rank reachable repository chats with current wake evidence. They consider observed turns, active claims, related work by exact target or at least 45% title similarity, accepted work among assessed completions and unread messages. Counts reflect the current board and recorded worker identity. Older or archived work may be absent. The Manager still checks tools, device availability and permissions and chooses the assignment. The closest prior completion is shown alongside the counts. In a delegation summary, `similarCriterion` suggests a comparison between different children with similar wording. It never changes the exact disagreement count.
 
 ### Resources
 
@@ -371,6 +373,18 @@ A board's approved instructions (lines) and active permissions (grants). Approve
 
 `search` finds tasks, notes and your own unread messages, and returns IDs and snippets to open with `task_get`, `context_get` or `check_inbox`. Optional: `kinds` (`task`, `context`, `message`), `status`, `limit` (1 to 10, default 3).
 
+**Before creating a task**, enter a draft title on **Tasks → Check for duplicates**. The dashboard compares titles on the current board and shows up to five matches scoring at least 45%. The check creates no task. On a new claim the hub also looks for duplicates and related completed work. Review these offers with `attention_respond`. Accepted, dismissed and deferred offers are counted by kind in [Analytics](#analytics). Accepting a suggestion does not merge the tasks.
+
+For a prior solution, add `similar: true` and restrict the status. For example, pass these fields with your current session arguments.
+
+```json
+{"repositoryId":"cocern","query":"database connection timeout","kinds":["task"],"status":"completed","similar":true}
+```
+
+The regular `hits` retain full-text order. Additional `similarTasks` include the board, task ID, title, status, reason and score. A plain-word query with no hits can also trigger this fallback. Only public task rows in the requested repository and status participate. The comparison window covers up to 256 indexed tasks in descending index row order. A missing suggestion does not rule out prior work.
+
+Title matching combines Jaccard word overlap, TF-IDF cosine weighting and limited spelling correction. Claim suggestions also consider task context. MinHash fingerprints help order candidates for a limited number of new embedding computations. No fingerprint alone establishes a match. When enabled, [local sentence embeddings](local-embeddings.md) add semantic comparisons to tasks, document sections and retained entries. Scores rank candidates and do not measure correctness.
+
 ## Documents
 
 `doc_search` searches a repository's committed docs by section instead of reading whole files, so a chat can read another repository's docs without its checkout. For your own working tree Grep is fresher, since only commits are indexed. Nothing is searchable until a repository is configured; the start script adds the checkout it runs from as `cocern` (`-NoDocs` skips this). The Visual Studio profile adds it too, and makes the folder holding the checkout a root, so the repositories beside it are found as well.
@@ -391,6 +405,14 @@ Also skipped: files over 256 KB (8 MB for OpenAPI), symlinks, malformed files, a
 | `doc_section` | Exact section text by `path` and `anchor`. Prefer `maxTokens: 512` for a focused page; the source-text budget accepts 64 to 2,000 and defaults to 2,000. Pin `expectedCommit` to a hit's full `sourceCommit`; a changed commit returns `VersionConflict`. A long read returns `next`; focused reads also return complete pinned `nextRead` arguments. |
 
 **Another repository.** `doc_search` and `doc_section` take an optional `repository`, the repository to read instead of `repositoryId`'s. A native chat's `repositoryId` is always its own, so this is how it reads elsewhere. The hub checks it like any `repositoryId`: the credential must have that repository (an administrator's has every one), else `RepositoryDenied`. The call carries no session proof and runs as the credential alone. No other tool can leave the chat's repository.
+
+**Several repositories.** Pass `repositories` with one to four explicit repository IDs and a query. Omit `repository` and `path` in this mode. The hub authorizes the entire list before searching. An inaccessible repository rejects the request. Results alternate between repositories in the requested order, because each Lucene index has its own scoring scale. Each hit includes its repository and pinned source commit.
+
+```json
+{"repositoryId":"cocern","repositories":["cocern","shared-library"],"query":"connection retry policy"}
+```
+
+Single-repository searches can include up to two `relatedDocuments` links to other files matching the same query, subject to the reply budget. Document and retained searches can label spelling or semantic matches with `matchReason`. Use the exact returned path, anchor and revision for follow-up reads.
 | `doc_sync` | Sync now; needs a `requestId`. `branch` changes the branch followed. |
 
 Reply data stays under 2,000 tokens, including metadata; hits that don't fit are counted in `more`. `maxTokens` limits source text separately, so a 64-token source page also carries provenance and continuation metadata. Search snippets preserve original whitespace and code without inserted match markers. Follow `nextRead` with its repository, commit pin and anchor to keep exact source across pages; the text budget may change between pages. The original section anchor and legacy `next` remain available. Errors: `NoRepositoriesConfigured`, `DocCacheUnavailable` (off, or not a configured repository).
@@ -499,7 +521,7 @@ Fixed rules spot wasteful patterns. No AI runs in the hub.
 
 ### Incidents and recovery
 
-Open **Efficiency → Incidents and recovery** for the most recent hour. The hub groups technical blockers, repeated or alternating failures and high measured relay traffic without a task update. It uses up to 10,000 eligible observations and shows up to 16 groups with example tasks. **Recheck** reads the latest sample, which can be cached for five seconds.
+Open **Efficiency → Incidents and recovery** for the most recent hour. The hub groups technical blockers, repeated or alternating failures and high measured relay traffic without a task update. It uses up to 10,000 eligible observations and shows up to 16 groups with example tasks. **Recheck** reads the latest sample, which can be cached for five seconds. For an open incident, up to two earlier recoveries from the same repository in this sample show what happened next. Exact causes rank ahead of shared failure codes and shared tools. Check current conditions before trying any earlier remedy.
 
 Check the task's current state and [timeline](#timeline-and-recovery) before intervening. A retried request can repeat an older state in telemetry and make a blocker appear or disappear. The board remains the authority for ownership and status.
 

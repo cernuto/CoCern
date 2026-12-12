@@ -233,6 +233,10 @@ public sealed class DocCacheTests(ITestOutputHelper output)
         using var worker = host.AuthorizedClient();
         await SyncAsync(host);
         Assert.Equal((HttpStatusCode.Forbidden, "RepositoryDenied"), Status(await Tool(worker, "doc_search", new { repositoryId = "other", query = "text" })));
+        Assert.Equal((HttpStatusCode.Forbidden, "RepositoryDenied"), Status(await Tool(worker, "doc_search",
+            new { repositoryId = "repo", repositories = new[] { "repo", "other" }, query = "alpha" })));
+        var scoped = Data(await Tool(worker, "doc_search", new { repositoryId = "repo", repositories = new[] { "repo" }, query = "alpha" }));
+        Assert.Equal("repo", Assert.Single(scoped.GetProperty("hits").EnumerateArray()).GetProperty("repository").GetString());
         Assert.Equal((HttpStatusCode.Forbidden, "RepositoryDenied"), Status(await Tool(worker, "doc_section", new { repositoryId = "other", path = "docs/a.md", anchor = "alpha" })));
         Assert.Equal((HttpStatusCode.Forbidden, "RepositoryDenied"), Status(await Tool(worker, "doc_sync", new { repositoryId = "other", requestId = "w-1" })));
         Assert.Equal((HttpStatusCode.Forbidden, "AdministratorRequired"), Status(await Tool(worker, "doc_sync", new { repositoryId = "repo", requestId = "w-2" })));

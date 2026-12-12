@@ -23,6 +23,7 @@
     <PackageVersion Include="Lucene.Net.QueryParser" Version="4.8.0-beta00018" />
     <PackageVersion Include="Lucene.Net.Highlighter" Version="4.8.0-beta00018" />
     <PackageVersion Include="YamlDotNet" Version="18.1.1" />
+    <PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageVersion Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
     <PackageVersion Include="Microsoft.ML.Tokenizers.Data.O200kBase" Version="3.0.0" />
     <!-- Tests only: compiles the certificate pin the Add another PC command hands to Add-Type, as C# 5 like Windows PowerShell 5.1 does. Same version Orleans already brings in. -->

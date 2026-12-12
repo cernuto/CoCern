@@ -5,7 +5,12 @@ public sealed record DashboardIncidentReport(
 
 public sealed record DashboardIncident(
     string RepositoryId, string Cause, string Recommendation, int Occurrences, int Open, int Chats, int Tasks,
-    DateTimeOffset FirstSeen, DateTimeOffset LastSeen, DateTimeOffset? RecoveredAt, DashboardIncidentTask[] Examples);
+    DateTimeOffset FirstSeen, DateTimeOffset LastSeen, DateTimeOffset? RecoveredAt, DashboardIncidentTask[] Examples)
+{
+    public DashboardRecoveryExample[] Recoveries { get; init; } = [];
+}
+
+public sealed record DashboardRecoveryExample(string Match, string Cause, DateTimeOffset At, string Observation, DashboardIncidentTask? Task);
 
 public sealed record DashboardIncidentTask(string BoardId, string TaskId);
 

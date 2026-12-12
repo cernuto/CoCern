@@ -55,10 +55,14 @@ else
                     <li><strong>@Name(match.Chat)</strong> · @match.Chat.Provider · @DashboardFormat.Machine(match.Chat)
                         <div>@match.Chat.TurnLabel(Now) · @match.Active active claims on this board · @(match.Chat.UnreadMessages?.ToString() ?? "Unknown") unread</div>
                         <div>@match.Related related completions out of @match.Total · @match.Accepted accepted unchanged out of @match.Assessed assessed</div>
+                        @if (match.Best is { } best)
+                        {
+                            <div>Closest completion · @best.Task.TaskId · @best.Task.Title · @best.Reason</div>
+                        }
                     </li>
                 }
             </ol>
-            <p class="muted">History counts completions attributed to each chat on this board. Related tasks share an exact target or two title words. Unassessed corrections are excluded.</p>
+            <p class="muted">History covers completions attributed to each chat on this board. An exact target or a title similarity of at least 45% counts as related. The closest match ranks first among equally available chats, then the number of related completions. Unassessed corrections are excluded.</p>
         }
     </details>
 }
@@ -116,29 +120,23 @@ else
         finally { saving = false; }
     }
 
-    private sealed record Candidate(DashboardSession Chat, bool Busy, int Active, int Total, int Related, int Assessed, int Accepted);
-
-    private static IEnumerable<string> Words(string? text) =>
-        (text ?? "").Split([' ', '.', '/', ':', '_', '-'], StringSplitOptions.RemoveEmptyEntries).Where(word => word.Length >= 4);
+    private sealed record Candidate(DashboardSession Chat, bool Busy, int Active, int Total, int Related, TaskMatch? Best, int Assessed, int Accepted);
 
     private Candidate[] RankCandidates()
     {
         var active = Tasks.Where(t => !string.IsNullOrEmpty(t.Owner) && t.LeaseUntil > Now).ToLookup(t => t.Owner);
         var history = Tasks.Where(t => t.WorkflowState == "completed" && !string.IsNullOrEmpty(t.CompletedBySessionId)).ToLookup(t => t.CompletedBySessionId);
-        var keywords = Words(Row.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        bool Related(DashboardBoardRow task) =>
-            (!string.IsNullOrWhiteSpace(Row.TaskTarget) && Row.TaskTarget == task.TaskTarget) ||
-            Words(task.Title).Intersect(keywords, StringComparer.OrdinalIgnoreCase).Take(2).Count() == 2;
         return Chats.Where(c => c.RepositoryId == Repository && !c.IncarnationMismatch && c.Reachable && c.RouteFreshUntil > Now)
             .Select(chat =>
             {
                 var previous = history[chat.SessionId].ToArray();
+                var matches = previous.Select(t => TaskMatch.Compare(t, Row.Title, Row.TaskTarget)).OfType<TaskMatch>().ToArray();
                 var reviewed = previous.Where(t => t.Assessment is { Correction: not "unassessed" }).ToArray();
                 return new Candidate(chat, chat.TurnPhase == "working" && chat.TurnObservedAt >= Now.AddMinutes(-15),
-                    active[chat.SessionId].Count(), previous.Length, previous.Count(Related), reviewed.Length,
+                    active[chat.SessionId].Count(), previous.Length, matches.Length, matches.MaxBy(m => m.Score), reviewed.Length,
                     reviewed.Count(t => t.Assessment!.Correction == "accepted_unchanged"));
             })
-            .OrderBy(c => c.Busy).ThenBy(c => c.Active).ThenByDescending(c => c.Related)
+            .OrderBy(c => c.Busy).ThenBy(c => c.Active).ThenByDescending(c => c.Best?.Score ?? 0).ThenByDescending(c => c.Related)
             .ThenByDescending(c => (c.Accepted + 1.0) / (c.Assessed + 2.0))
             .ThenBy(c => c.Chat.UnreadMessages ?? int.MaxValue).ThenBy(c => c.Chat.SessionId, StringComparer.Ordinal).ToArray();
     }

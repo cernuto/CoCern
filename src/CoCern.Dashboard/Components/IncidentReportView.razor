@@ -32,6 +32,23 @@
                 </ul>
                 @if (group.Examples.Length < group.Tasks) { <p>Showing @group.Examples.Length affected tasks.</p> }
             }
+            @if (group.Recoveries.Length > 0)
+            {
+                <h4>Earlier recoveries in this repository</h4>
+                <p class="muted">Compare these observations from the last hour with the latest open episode. Check the current task before retrying.</p>
+                <ul>
+                    @foreach (var prior in group.Recoveries)
+                    {
+                        <li>
+                            <strong>@prior.Match</strong> · @prior.Cause · @prior.Observation · @Stamp(prior.At)
+                            @if (prior.Task is { } task)
+                            {
+                                <a href="@TaskLink(group.RepositoryId, task)">Review @task.BoardId / @task.TaskId</a>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
         </details>
     }
     <details>

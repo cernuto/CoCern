@@ -147,7 +147,7 @@ public static class SearchExtraction
             : "h:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(item.ToJsonString())), 0, 12);
 
     /// <summary>
-    /// One task: its title, workflow state, packet goal and target, blockers, dependencies, resources, <c>facts.notes</c>, and the
+    /// One task: its title, workflow state, packet goal and target, blockers, dependencies, resources, criterion descriptions, <c>facts.notes</c>, and the
     /// latest <see cref="RelayLimits.RecentTaskEntries"/> reports and messages (what <c>task_get</c> returns). Reports and messages
     /// share the rest of the body, newest first across both, so the cap drops the oldest of either.
     /// </summary>
@@ -170,6 +170,9 @@ public static class SearchExtraction
             if (dependencies.Length > 0) body.Add("depends on " + string.Join(' ', dependencies));
             var resources = workflow.Resources.ToArray();
             if (resources.Length > 0) body.Add("resources " + string.Join(' ', resources));
+            // Index short descriptions only. Evidence bodies and operator corrections stay out of search.
+            foreach (var criterion in TaskInsights.Criteria(task).Take(4))
+                body.Add(Truncate(Text(criterion, "description"), 120));
         }
         if (facts?[BoardTask.NotesFact] is { } notes) body.Add(Flatten(notes));
         var reports = Recent(task.ReportsIfAny).Select(entry => new TaskReport(entry))

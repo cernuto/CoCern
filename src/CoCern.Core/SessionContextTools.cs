@@ -90,6 +90,7 @@ public sealed class SessionContextTools(IGrainFactory grains, ISessionContextCat
             && (tokens is null || tokens.Count(node.ToJsonString()) <= SessionContextLimits.ReplyTokens - 250);
         // Discovery may omit only optional previews, never alter its authoritative continuation.
         if (!Fits() && node["items"] is JsonArray items) foreach (var item in items.OfType<JsonObject>()) item.Remove("summary");
+        if (node.ContainsKey("suggestions") && !Fits()) node.Remove("suggestions");
         if (node["hits"] is JsonArray hits)
             while (!Fits() && hits.Count > 0) { hits.RemoveAt(hits.Count - 1); node["truncated"] = true; }
         return Fits() ? reply with { DataJson = node.ToJsonString() } : Error(SessionContextLimits.BudgetExceeded);

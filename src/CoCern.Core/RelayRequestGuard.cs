@@ -101,6 +101,22 @@ internal static class RelayRequestGuard
         // authorized below exactly like a repositoryId. Acting proof proves a session in its own repository, so it stays with that repository
         // (ActingRepository): the guard verifies it there and applies the session's tool profile (CallGuard.VerifyAsync), and the read itself
         // then speaks for the credential alone, as any client without a session does. Only these two reads ever leave the bound repository.
+        if (tool.Name == RelayTools.DocSearch && args["repositories"] is { } scope)
+        {
+            if (scope is not JsonArray { Count: > 0 and <= 4 } names || args["query"] is null ||
+                args["repository"] is not null || args["path"] is not null)
+                return Replies.Error(InvalidArguments, new { field = "repositories" });
+            var authorized = new JsonArray();
+            foreach (var name in names)
+            {
+                if (name is not JsonValue id || !id.TryGetValue<string>(out var supplied) ||
+                    string.IsNullOrWhiteSpace(supplied) || supplied.Length > RelayLimits.MaxIdentifierLength || supplied.Any(char.IsControl))
+                    return Replies.Error(InvalidArguments, new { field = "repositories" });
+                if (Canonical(supplied) is not { } target || !caller.MayAccess(target)) return Replies.Error(RepositoryDenied);
+                if (!authorized.Any(n => n!.GetValue<string>() == target)) authorized.Add(target);
+            }
+            args["repositories"] = authorized;
+        }
         if (tool.Name is RelayTools.DocSearch or RelayTools.DocSection && args["repository"] is { } named)
         {
             if (named is not JsonValue namedValue || !namedValue.TryGetValue<string>(out var other) || string.IsNullOrWhiteSpace(other))
@@ -191,6 +207,7 @@ internal static class RelayRequestGuard
     /// <summary>The first invalid search argument, or null: a nonempty query within its length, known kinds, a bounded status and an integer limit.</summary>
     private static string? SearchProblem(JsonObject args)
     {
+        if (args["similar"] is { } flag && (flag is not JsonValue value || !value.TryGetValue<bool>(out _))) return "similar";
         if (args["query"] is not JsonValue query || !query.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text) || text.Length > RelayLimits.MaxSearchQueryLength) return "query";
         if (args["kinds"] is not null && (args["kinds"] is not JsonArray kinds || kinds.Count > SearchKinds.All.Count
             || kinds.Any(kind => kind is not JsonValue value || !value.TryGetValue<string>(out var name) || !SearchKinds.All.Contains(name)))) return "kinds";

@@ -33,6 +33,7 @@ public sealed record DocHit(
     [Id(9)] public string? ExcerptAnchor { get; init; }
     [Id(10)] public int ExcerptOffset { get; init; }
     [Id(11)] public bool SnippetClipped { get; init; }
+    [Id(12)] public string? MatchReason { get; init; }
 
     /// <summary>
     /// Best first by <see cref="Score"/>, then a heading match. Every document of a repository shares one index (<see cref="DocSearchIndex"/>),
