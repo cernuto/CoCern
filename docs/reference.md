@@ -381,9 +381,18 @@ For a prior solution, add `similar: true` and restrict the status. For example, 
 {"repositoryId":"cocern","query":"database connection timeout","kinds":["task"],"status":"completed","similar":true}
 ```
 
-The regular `hits` retain full-text order. Additional `similarTasks` include the board, task ID, title, status, reason and score. A plain-word query with no hits can also trigger this fallback. Only public task rows in the requested repository and status participate. The comparison window covers up to 256 indexed tasks in descending index row order. A missing suggestion does not rule out prior work.
+Read `hits` first for full-text matches in the original search order. Use `similarTasks` to find related titles even when the wording differs. Each suggestion includes the board, task ID, title, status, reason and score. A plain-word query with no hits can also trigger suggestions automatically.
 
-Title matching combines Jaccard word overlap, TF-IDF cosine weighting and limited spelling correction. Claim suggestions also consider task context. MinHash fingerprints help order candidates for a limited number of new embedding computations. No fingerprint alone establishes a match. When enabled, [local sentence embeddings](local-embeddings.md) add semantic comparisons to tasks, document sections and retained entries. Scores rank candidates and do not measure correctness.
+Suggestions respect `kinds` and `status` and compare up to 256 shared task titles from the requested repository in descending search index row order. Your unread messages are excluded from this comparison. The reply budget can drop suggestions to preserve full-text hits. If you know the ID of an earlier task, open it directly with `task_get`.
+
+Title matching combines Jaccard word overlap, TF-IDF cosine weighting and bounded Levenshtein distance for spelling correction. Claim suggestions also consider task context. MinHash fingerprints help order candidates for a limited number of new embedding computations. No fingerprint alone establishes a match. When enabled, [local sentence embeddings](local-embeddings.md) add semantic comparisons to tasks, document sections and retained entries. Scores rank candidates and do not measure correctness.
+
+| Question | Where to look |
+| --- | --- |
+| Has someone already started this task? | Use **Check for duplicates** on the current board. This title check works without embeddings. |
+| Did the model find a related task? | Look for `local semantic match` in `similarTasks[].reason`. |
+| Why did this document or retained entry match? | Check `matchReason` when present. Follow the reference to read the source in context. |
+| Do two retained decisions conflict? | Inspect both entries in a `review_decisions` suggestion. Different wording or negation can reflect different circumstances. |
 
 ## Documents
 
@@ -747,6 +756,8 @@ Quiet successful background status reads roll up earlier than ordinary activity.
 | `Relay:Feedback:ProposeRules` | `true` | Propose standing lines. |
 | `Relay:Feedback:MinFollowRate` | 0.2 | Below this, a tip rule switches itself off. |
 | `Relay:Search:Enabled` | `true` | `search`. |
+| `Relay:Embeddings:Enabled` | `false` | Enable [local MiniLM inference](local-embeddings.md) for task, document and retained context suggestions. Restart the hub after changing this setting. |
+| `Relay:Embeddings:ModelDirectory` | unset | Absolute directory on the hub PC containing `model.onnx` and `vocab.txt`. The hub account needs read access. |
 | `Relay:Orders:Enabled` | `true` | Standing orders. |
 | `Relay:Orders:DefaultExpiryDays` | 7 | Order lifetime without `expiresAt`. |
 | `Relay:Attention:Enabled` | `true` | `false`: no offers, and every message wakes its chat. |

@@ -82,7 +82,7 @@ Run one hub on your PC and connect the apps you use. Add other PCs when you need
 - **Next-work offers.** A chat can request the next eligible task with `includeNextWork: true`, including when reporting task completion.
 - **Attention.** At most one bounded attention offer per reply. Urgent items and wake-enabled direct messages can trigger a wake, subject to reachability, busy-chat checks and rate limits.
 - **Standing rules.** A board's approved instructions and active grants, delivered at session open and again only when the revision changes. Pending proposals deliver nothing; approve or dismiss them on the dashboard.
-- **Search.** Find tasks, notes and your unread messages by keyword. Compare a draft with existing work, find similar completed tasks, and search committed documentation across authorized repositories. [Search and suggestions](docs/reference.md#search) works without a model. [Local sentence embeddings](docs/local-embeddings.md) optionally add matches based on meaning.
+- **Search.** Find tasks, notes and your unread messages by keyword. Compare a draft with existing work, find similar completed tasks, and search committed documentation across authorized repositories. [Search and suggestions](docs/reference.md#search) work without a model. [Local sentence embeddings](docs/local-embeddings.md) optionally add matches based on meaning.
 - **Document cache.** Your repositories' docs (Markdown, text, OpenAPI), searchable by section: configured repositories and Git clones discovered under the configured roots, within depth and capacity limits. Registered chat checkouts can also be discovered when they are under those roots. Each repository's docs are one Lucene.Net index, kept in memory by an Orleans grain: built at the first search, ranked with BM25, patched by each sync, and eligible for idle deactivation after 30 minutes by default. Reading a section loads only that file. Synced from git commits, never your working tree, so a chat reads another repository's docs without its checkout (`doc_search` with `repository`; no `query` lists the repositories), while Grep stays fresher for its own. Indexing reads paths available to the hub; joining a PC does not automatically make its local files available for document indexing.
 - **DuckDB analytics.** By default, the hub snapshots the board and activity into DuckDB every hour. Administrator queries read that separate snapshot; creating it reads the live SQLite database. Snapshot reports cover delegation and standing instruction outcomes, tokens and calls per task, blocked time, repeated claim refusals, board-read rule follow-up, noisy tools and usage coverage; a separate Test effort report reads a precomputed file. Token estimates describe MCP traffic, not model billing. Noisiest tools separates reported model-facing calls from background readers; older unmarked calls stay unknown. Configured anomaly checks can notify managers when their thresholds and minimum sample counts are met; the default growth threshold is twice the baseline.
 - **Live dashboard.** Sessions, requests, logs and rules in the browser, plus one-click setup.
@@ -93,7 +93,7 @@ Run one hub on your PC and connect the apps you use. Add other PCs when you need
 
 On **Tasks**, enter a draft title and choose **Check for duplicates**. Open the closest active or completed tasks to compare their scope and evidence. A match never changes a task or transfers a claim.
 
-In a chat, try “Find completed tasks about SQLite timeouts, then check our retained decisions and committed docs before proposing a fix.” Search results include references you can follow to the original work.
+In a chat, try “Find completed tasks about SQLite timeouts, then check our retained decisions and committed docs before proposing a fix.” Search results include references you can follow to the original work. For a ranked list of earlier solutions, ask the agent to use `search` with `similar: true` and `status: "completed"`. Check the task evidence before reusing a fix.
 
 ## Investigate a change
 
@@ -278,6 +278,8 @@ Settings go in `appsettings.json`, environment variables (`Relay__Board__Archive
 | `Relay:Board:ArchiveAfterDays` | 1 | Days before a finished, idle task moves to the readable archive. |
 | `Relay:Activity:BackgroundRetentionDays` | 1 | Raw days of quiet successful background status traffic before compact rollup; 0 disables early rollup. |
 | `Relay:DocCache:Repositories:N:…` | none (the start script and the Visual Studio profile add this checkout; the profile also makes the folder holding it a root) | Repositories whose docs are searchable. |
+| `Relay:Embeddings:Enabled` | off | Adds [local semantic matching](docs/local-embeddings.md) for tasks, document sections and retained entries. |
+| `Relay:Embeddings:ModelDirectory` | unset | Absolute path on the hub PC to the folder containing `model.onnx` and `vocab.txt`. |
 | `Relay:Analytics:Enabled` | on | Hourly analytics snapshots. Works out of the box on Windows x64. |
 
 Every setting: [Reference](docs/reference.md#settings).
