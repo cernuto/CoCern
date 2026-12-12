@@ -17,6 +17,7 @@ else if (!opened)
     <h4>Review history for @selectedTask</h4>
     @if (Lookup && version.HasValue)
     {
+        <TaskJournalView @key="(Connection, selectedTask)" Connection="Connection" TaskId="@selectedTask" />
         <task-captures @key="(Repository, Board, selectedTask)" data-repository="@Repository" data-board="@Board" data-task="@selectedTask"></task-captures>
     }
     @foreach (var item in entries)

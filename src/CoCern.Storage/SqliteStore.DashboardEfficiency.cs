@@ -13,6 +13,7 @@ public sealed partial class SqliteStore
         if (to <= from || to - from > TimeSpan.FromHours(1)) throw new ArgumentOutOfRangeException(nameof(from));
         if (!await _activityGate.WaitAsync(0, cancellationToken)) return null;
         var rows = new List<EfficiencyRow>();
+        var signals = new IncidentSignals();
         var rowsRead = 0;
         var truncated = false;
         DateTimeOffset? coverageStart = null;
@@ -29,7 +30,7 @@ public sealed partial class SqliteStore
             var scope = repositoryId is null ? "" : "repository_id = $repository AND ";
             using var query = ActivityCommand($"""
                 SELECT at_ticks, repository_id, session_id, request_bytes, reply_bytes, request_tokens, reply_tokens,
-                    background_call, call_origin, tool, kind
+                    background_call, call_origin, tool, kind, ok, code, target, workflow_state
                 FROM activity_log
                 WHERE {scope}at_ticks >= $from AND at_ticks < $to
                 ORDER BY at_ticks DESC, id DESC LIMIT $limit;
@@ -44,6 +45,7 @@ public sealed partial class SqliteStore
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (++rowsRead > MaximumEfficiencyRows) { truncated = true; break; }
+                signals.Observe(reader);
                 if (reader.GetString(10) != "call") continue;
                 rows.Add(new(reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2),
                     reader.GetInt64(3), reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetInt64(5),
@@ -68,7 +70,8 @@ public sealed partial class SqliteStore
             Watcher = Polling(rows.Where(row => row.Background && row.Tool == "get_status" && row.Origin == "wake-watcher").ToArray(), from, to),
             NodeWatcher = Polling(rows.Where(row => row.Background && row.Tool == "get_status" && row.Origin == "node").ToArray(), from, to),
             OtherBackground = Polling(rows.Where(row => row.Background && (row.Tool != "get_status" || row.Origin is not ("wake-watcher" or "node"))).ToArray(), from, to),
-            DroppedActivityEvents = DroppedActivityEvents
+            DroppedActivityEvents = DroppedActivityEvents,
+            Incidents = signals.Summarize(to)
         };
     }
 

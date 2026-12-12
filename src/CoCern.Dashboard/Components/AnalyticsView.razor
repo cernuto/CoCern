@@ -32,6 +32,7 @@
             <div><span><i class="analytics-swatch analytics-current" aria-hidden="true"></i>Current @_days-day period</span><strong>@Period(data.SnapshotAt.Value.AddDays(-_days), data.SnapshotAt.Value)</strong><span><i class="analytics-swatch analytics-previous" aria-hidden="true"></i>Previous @_days-day period</span><strong>@Period(data.SnapshotAt.Value.AddDays(-2 * _days), data.SnapshotAt.Value.AddDays(-_days))</strong></div>
         </div>
         <p class="analytics-history" role="status">@HistoryMessage(data)</p>
+        <AnalyticsInvestigation @key="(_repository, _days, data.SnapshotAt)" Repository="@_repository" Days="_days" SnapshotAt="@data.SnapshotAt.Value" />
         @if (AdditionalMessage(data) is { Length: > 0 } message) { <p class="warning-note" role="status">@message</p> }
         <p class="analytics-key">Paired bars use the legend colors for the current and previous periods; stacked bars use the labeled category colors. Not measured means unknown; 0 is a measured zero. Sample counts appear with each report.</p>
         <div class="analytics-grid">

@@ -123,6 +123,7 @@ public static class DashboardEndpoints
             if (!DashboardConnect.OnThisPc(context) || !DashboardSecurity.SameOrigin(context)) return Results.StatusCode(403);
             return Results.Ok(await connect.RepairAsync(false, context.RequestAborted));
         }).RequireAuthorization(DashboardSecurity.Policy);
+        api.MapGet("/connect/support-report", SupportReport.DownloadAsync).RequireAuthorization(DashboardSecurity.Policy);
         api.MapGet("/connect/diagnostics", (HttpContext context, DashboardConnectionDiagnostics diagnostics) =>
         {
             if (!DashboardConnect.OnThisPc(context)) return Results.StatusCode(403);
@@ -154,6 +155,7 @@ public static class DashboardEndpoints
         api.MapPost("/sessions/tool-settings", DashboardSessionToolSettings.SaveAsync).RequireAuthorization(DashboardSecurity.Policy);
         api.MapPost("/standing/decide", DashboardStandingManagement.DecideAsync).RequireAuthorization(DashboardSecurity.Policy);
         api.MapPost("/waiting/answer", DashboardManagerManagement.AnswerHumanBlockerAsync).RequireAuthorization(DashboardSecurity.Policy);
+        api.MapPost("/tasks/outcome", DashboardManagerManagement.RecordTaskOutcomeAsync).RequireAuthorization(DashboardSecurity.Policy);
         api.MapPost("/waiting/resend", DashboardManagerManagement.ResendHumanAnswerAsync).RequireAuthorization(DashboardSecurity.Policy);
         api.MapGet("/manager", DashboardManagerManagement.ReadAsync).RequireAuthorization(DashboardSecurity.Policy);
         api.MapPost("/manager/decide", DashboardManagerManagement.DecideAsync).RequireAuthorization(DashboardSecurity.Policy);

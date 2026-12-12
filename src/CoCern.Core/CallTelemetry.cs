@@ -74,6 +74,23 @@ internal sealed class CallTelemetry(IActivitySink activity, ITokenCounter? count
                 RequestText = requestText, ReplyText = replyText,
                 ReplyTokens = counter is null ? null : trace.ReplyTokens
             });
+            if (ok && tool == RelayTools.TaskUpdate && target is not null && args is not null && trace.SessionId is { Length: > 0 } actor)
+            {
+                // Keep only a category. Blocker descriptions and checkout details belong on the authorized board.
+                if (workflow == "blocked" && args["workflow"]?["blockers"] is JsonArray blockers)
+                {
+                    var category = blockers.OfType<JsonObject>().Select(b => Text(b, "kind"))
+                        .FirstOrDefault(k => k is "provider_rejection" or "tool_unavailable" or "resource_busy" or "missing_fixture");
+                    if (category is not null) Marker(ActivityEvent.TaskBlocker, category);
+                }
+                if (args["handoff"] is JsonObject handoff && handoff.ContainsKey("nextStep")) Marker(ActivityEvent.TaskHandoff, "published");
+
+                void Marker(string kind, string code) => activity.Record(new ActivityEvent
+                {
+                    Timestamp = trace.At, Kind = kind, RepositoryId = repository, SessionId = actor,
+                    Tool = tool, Ok = true, Target = target, Code = code
+                });
+            }
             if (ok && trace.BackgroundCall != true && args is not null && reply is not null && trace.SessionId is { Length: > 0 } recipient)
                 RecordPickupContext(tool, args, trace.At, recipient, reply);
             if (ok && args is not null && trace.SessionId is { Length: > 0 } sessionId

@@ -232,6 +232,21 @@ A retained entry upsert can include the same `source` object with a required pat
 
 For a decision, add `"reopenIf":{"sourceChanged":true,"onOrAfter":"2027-01-15","reason":"Reassess the retry limit after the rollout"}`. Either a changed or deleted source file or reaching the UTC date makes `reconsideration` read `due`. The other states are `watching`, `manual` for a reason alone and `unknown` when the file cannot be compared. Source monitoring requires `source`. These reminders are evaluated on read. They never reopen tasks or renew approvals.
 
+### Timeline and recovery
+
+On **Tasks**, expand a row and choose **Show timeline** or **Recovery brief**. An archived task's review lookup also offers these controls. Agents can read the same records through `task_get`.
+
+- `section: "timeline"` lists retained events newest first. Use `factKey` to restrict the page to `work`, `claim`, `action`, `message`, `review` or `handoff`. Follow `nextCursor` and restart on a changed task version. Expand an event for a preview and its source section. The task keeps up to 32 recent transitions within an 8,192-character JSON budget and marks eviction with `earlierTransitionsOmitted`. Existing action attempts, messages, reports, operator assessments and review findings follow their own retention limits. Older tasks can lack transition history.
+- `section: "checkpoint"` assembles the recovery brief from the last saved task state, including when a worker becomes unavailable before publishing a handoff. It highlights unresolved attempts before suggesting a next step and shows up to three of those attempts and three recent implementation revisions. The checkout is the worker's last explicit observation. Unreported local changes remain unknown. Review current task authority, all outstanding actions and the actual checkout before taking a claim. A checkpoint cannot assign work, confirm a handoff or resume execution.
+
+### Task outcomes and assignment suggestions
+
+Workers can optionally set `workflow.reportedOutcome`. Use `completed` or `already_satisfied` on completion, `correctly_stopped`, `requires_clarification` or `failed` for blocked work, and `partial` or `incorrect_completion` on a ready or blocked task. Existing completion and evidence requirements still apply.
+
+On a completed task the signed-in operator can record an outcome, correction category and reason, or revise the assessment. Correction categories cover acceptance unchanged, minor corrections, significant rework, a reopened regression, a revert, abandonment or no assessment. A version check protects the current completion. Up to 32 assessments stay in `task_get` section `outcomes`, newest first. New commits alone imply no correction.
+
+Assignment suggestions on open tasks rank reachable repository chats with current wake evidence. They consider observed turns, active claims, related work by matching target or shared title terms, accepted work among assessed completions and unread messages. Counts reflect the current board and recorded worker identity. Older or archived work may be absent. The Manager still checks tools, device availability and permissions and chooses the assignment.
+
 ### Resources
 
 A resource is something only one chat may use at a time, such as a test rig. Claims take registered resources only: `claim_acquire`, and `task_claim` with `resourceIds`, get `ResourceUnknown` for any other name, so one name never means two locks. An administrator registers one with `control_request`:
@@ -472,6 +487,12 @@ Fixed rules spot wasteful patterns. No AI runs in the hub.
 **Team rules.** When one tip rule fires for 5 different sessions in 7 days, the hub proposes its line as a standing line, from `cocern-hub`. Nothing changes until an administrator approves it.
 
 ### Analytics
+
+**Investigate task history** reads the selected repository's completed snapshot. Compare two tasks or two claim generations on one task by board and task ID. A generation spans its first observed complete pickup until the next pickup, within the selected period. Missing history limits attribution. Failure analysis groups failed calls, reported technical blockers and failed or abandoned actions. Failed-call seconds cover measured call duration only. Policy replay lets you adjust the duplicate window, minimum failure count and elapsed time for a checkpoint suggestion. It shows matching examples without performing the suggested actions.
+
+**Live efficiency → Incidents and recovery** groups recent technical blockers, repeated failures, alternating failures and high measured relay traffic without a task update. The rolling hour uses up to 10,000 eligible observations and shows up to 16 groups with example tasks. Recheck reads the latest sample, which may be cached for five seconds. Shadow recommendations compare proposed grouping, handoff and reassignment against subsequent observations. A later success, transfer or handoff is a signal, not proof of cause. Unobserved outcomes remain pending. No suggestion suppresses messages, transfers claims or stops a chat.
+
+On the hub PC, **Connect → Connection diagnostics → Download support report** exports local JSON with numeric versions, numbered machine observations, connection and wake counts, native readiness when available, failing trace stages, database measurements, analytics snapshot time and suggested checks. The report omits free-form error text, usernames, machine names, paths, secrets, task content and messages. Review timing and counts before sharing.
 
 **Instruction footprint at pickup** groups standing instruction text, task brief replies and retained context replies around newly acquired complete claims. It counts delivered UTF-8 bytes and estimates tokens at four bytes per token. The report shows category averages alongside observed pickups and samples. Only an unambiguous match within ten minutes on either side counts. Task-addressed reads match their task. A repository-shared context read without a task must have a single eligible pickup in that chat. Transport metadata and unchanged replies are excluded from reading sizes. Activity outside this coverage remains unknown. No instruction or context text is stored in these measurements.
 

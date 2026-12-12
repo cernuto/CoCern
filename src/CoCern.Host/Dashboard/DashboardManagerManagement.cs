@@ -82,6 +82,28 @@ public static class DashboardManagerManagement
         return Project(reply);
     }
 
+    internal static async Task<IResult> RecordTaskOutcomeAsync(HttpContext context, IGrainFactory grains, RepositoryCatalog repositories)
+    {
+        if (Viewer(context) is not { } principal || !DashboardSecurity.SameOrigin(context)) return Results.StatusCode(403);
+        var (body, failure) = await BodyAsync<DashboardTaskOutcomeRequest>(context);
+        if (failure is not null) return failure;
+        if (body is null || !Identity(body.RepositoryId) || !Identity(body.BoardId) || !Identity(body.TaskId)
+            || !Identity(body.Reason) || body.TaskVersion < 1 || !Guid.TryParseExact(body.RequestId, "N", out _)
+            || !TaskOutcomeCodes.Outcomes.Contains(body.Outcome) || !TaskOutcomeCodes.Corrections.Contains(body.Correction))
+            return Results.BadRequest(new DashboardHumanAnswerResult(false, RelayErrorCodes.InvalidArguments));
+        if (repositories.Find(body.RepositoryId) is not { } repository) return Results.StatusCode(403);
+        var caller = new RelayCaller(principal, true, [repository], IsInternal: true);
+        var board = grains.GetGrain<ITaskBoardGrain>(AggregateKinds.BoardKey(repository, body.BoardId));
+        var args = new JsonObject
+        {
+            ["repositoryId"] = repository, ["boardId"] = body.BoardId, ["taskId"] = body.TaskId,
+            ["expectedVersion"] = body.TaskVersion, ["requestId"] = body.RequestId,
+            ["outcome"] = body.Outcome, ["correction"] = body.Correction, ["reason"] = body.Reason
+        };
+        var reply = await board.ExecuteAsync(caller, Operations.RecordTaskOutcome, args.ToJsonString());
+        return Results.Json(new DashboardHumanAnswerResult(reply.Ok, reply.Code, reply.Ok ? reply.Version : null), statusCode: ToolResults.Status(reply));
+    }
+
     internal static Task<IResult> AnswerHumanBlockerAsync(HttpContext context, IGrainFactory grains, RepositoryCatalog repositories) =>
         SubmitHumanDecisionAsync(context, grains, repositories, resend: false);
 

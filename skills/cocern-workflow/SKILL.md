@@ -42,6 +42,8 @@ For a visual finding, refer the next reviewer to the task's **Annotated screensh
 
 ## Keep context and messages useful
 
+When a worker disappears, read `task_get` section `checkpoint` using the task ID. Confirm current claims, checkout, unfinished actions and authority before continuing. Read `timeline` for retained events, optionally filtering `factKey` to `work`, `claim`, `action`, `message`, `review` or `handoff`. Only the operator records corrections. Their assessment history is available in `outcomes`. A worker can record `workflow.reportedOutcome` separately, including `already_satisfied` for verified work needing no change or `correctly_stopped` for a genuine blocker.
+
 Use `task_get` section `evidence` with a task ID to check structured Git references. A confirmed location alone does not establish support. Use `delegation` on a parent for direct child outcomes. Omit the task ID for `conflicts` (committed file overlaps) or `why` (set `factKey` to a full commit ID, path or path:line). On a workflow, record implementation SHAs in `commits`, the decision in `rationale`, and a branch comparison in `changeSet` with `baseCommit` and `branch`. A criterion's `source` can pin `commit`, `path`, `startLine` and `endLine` alongside `evidenceRef`. Retained findings can use the same source with a path. A decision's `reopenIf` can name `sourceChanged`, a UTC date in `onOrAfter` or a manual `reason`. Check freshness and due reminders before relying on past work.
 
 For historical comparisons, use `analytics_query` reports `delegation_effectiveness` and `instruction_effectiveness` when authorized. Read measurement coverage and sample counts before drawing conclusions.

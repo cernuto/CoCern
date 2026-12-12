@@ -77,6 +77,46 @@ public sealed class AnalyticsService(AnalyticsOptions options) : IAnalyticsQueri
         }, cancellationToken);
     }
 
+    public Task<AnalyticsResult> RunInvestigationAsync(string repository, int days, string report,
+        (string Board, string TaskId, long Generation) first, (string Board, string TaskId, long Generation) second,
+        int repeatMinutes, int stallMinutes, int failureCount, CancellationToken cancellationToken)
+    {
+        static bool Identifier(string id) => !string.IsNullOrWhiteSpace(id) && id.Length <= RelayLimits.MaxIdentifierLength && !id.Any(char.IsControl);
+        if (!Identifier(repository) || days is < 1 or > 14) throw new AnalyticsException(AnalyticsError.InvalidArguments, "Invalid selection.");
+        List<DuckDBParameter> bound = [new("repository", repository)];
+        string sql;
+        switch (report)
+        {
+            case "failures":
+                sql = InvestigationQueries.Failures;
+                break;
+            case "replay" when repeatMinutes is >= 1 and <= 120 && stallMinutes is >= 1 and <= 1440 && failureCount is >= 2 and <= 100:
+                sql = InvestigationQueries.Replay;
+                bound.Add(new("repeat_ticks", TimeSpan.FromMinutes(repeatMinutes).Ticks));
+                bound.Add(new("stall_ticks", TimeSpan.FromMinutes(stallMinutes).Ticks));
+                bound.Add(new("failures", failureCount));
+                break;
+            case "compare" when Identifier(first.Board) && Identifier(first.TaskId) && first.Generation >= 0
+                && Identifier(second.Board) && Identifier(second.TaskId) && second.Generation >= 0:
+                sql = InvestigationQueries.Compare;
+                bound.AddRange([new("board_a", first.Board), new("task_a", first.TaskId), new("generation_a", first.Generation),
+                    new("board_b", second.Board), new("task_b", second.TaskId), new("generation_b", second.Generation)]);
+                break;
+            default: throw new AnalyticsException(AnalyticsError.InvalidArguments, "Invalid investigation options.");
+        }
+        var snapshot = Acquire();
+        try
+        {
+            var now = snapshot.TakenAt.UtcTicks;
+            var from = now - TimeSpan.FromDays(days).Ticks;
+            bound.Add(new("now", now));
+            bound.Add(new("from", from));
+            if (report == "compare") bound.Add(new("prev", from));
+            return RunAsync(snapshot, sql, bound.ToArray(), checkSelect: false, cancellationToken);
+        }
+        catch { snapshot.Release(); throw; }
+    }
+
     public Task<AnalyticsResult> RunNamedAsync(string name, string repositoryId, JsonElement parameters = default, CancellationToken cancellationToken = default)
     {
         if (name == AnalyticsQueryNames.TestEffort)

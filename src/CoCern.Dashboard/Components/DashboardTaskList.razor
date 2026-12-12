@@ -99,6 +99,9 @@ else
                                 <ChatCapabilities Chats="alternatives" Title="Handoff capability evidence" Now="@(sampledAt + sampleAge.Elapsed)" />
                             }
                         }
+                        <TaskOutcomeView @key="(Repository, Board, row.TaskId, row.Version)" Row="row" Repository="@Repository" Board="@Board"
+                                         Tasks="rows.Values" Chats="@(Sessions.Where(session => session.RepositoryId == Repository).ToArray())"
+                                         Now="@(sampledAt + sampleAge.Elapsed)" />
                         <ChatCapabilities Chats="@(Sessions.Where(session => session.RepositoryId == Repository).OrderBy(session => session.MachineName).ThenBy(session => session.Label).ToArray())"
                                           Title="Compare chats for assignment" Now="@(sampledAt + sampleAge.Elapsed)" />
                         @if (row.ParentTaskId is { } parent) { <p>Delegated from @parent</p> }
@@ -119,6 +122,7 @@ else
                             {
                                 <TaskInsightsView @key="(hub, row.TaskId, row.Version, true)" Connection="hub" Parent="@row.TaskId" Link="TaskLink" />
                             }
+                            <TaskJournalView @key="(row.TaskId, row.Version, hub)" TaskId="@row.TaskId" Connection="hub" />
                             <DashboardTaskReports @key="(hub, row.TaskId, row.Version)" Row="row" Connection="hub" ReviewerLabel="@SessionLabel(row.Review?.Reviewer)" />
                         }
                     </td></tr>

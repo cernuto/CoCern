@@ -1,0 +1,145 @@
+@using CoCern.Contracts
+@using System.Net.Http.Json
+@inject IServiceProvider Services
+
+@if (Row.ReportedOutcome is { } reported)
+{
+    <p><strong>Worker report</strong> · @Label(reported)</p>
+}
+@if (Row.WorkflowState == "completed")
+{
+    <h4>Operator assessment</h4>
+    @if (Row.Assessment is { } recorded)
+    {
+        <p><strong>@Label(recorded.Outcome)</strong> · @Label(recorded.Correction) · @recorded.Reason</p>
+        <p class="muted">Recorded by @recorded.Actor · @recorded.At</p>
+    }
+    else
+    {
+        <p>No operator assessment for this completion.</p>
+    }
+    <details>
+        <summary>@(Row.Assessment is null ? "Record assessment" : "Revise assessment")</summary>
+        <p class="muted">This adds to the task record. Workflow and claims stay unchanged.</p>
+        <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <fieldset disabled="@(saving || saved)">
+                <label>Outcome
+                    <select @bind="outcome" required>
+                        <option value="">Choose an outcome</option>
+                        @foreach (var value in TaskOutcomeCodes.Outcomes) { <option value="@value">@Label(value)</option> }
+                    </select>
+                </label>
+                <label>Human corrections
+                    <select @bind="correction">
+                        @foreach (var value in TaskOutcomeCodes.Corrections) { <option value="@value">@Label(value)</option> }
+                    </select>
+                </label>
+                <label>Reason <input required maxlength="256" @bind="reason" /></label>
+                <button type="submit">Save assessment</button>
+            </fieldset>
+        </form>
+        @if (notice is not null) { <p role="status">@notice</p> }
+    </details>
+}
+else
+{
+    var ranked = RankCandidates();
+    <details>
+        <summary>Assignment recommendation · @(ranked.Length == 0 ? "No reachable candidate" : Name(ranked[0].Chat))</summary>
+        <p class="muted">Only chats with a fresh direct route on this repository qualify. Fewer active claims and no observed turn in progress come first, then related completions and operator assessments. The Manager chooses. Check tools, access and quota before assigning.</p>
+        @if (ranked.Length > 0)
+        {
+            <ol>
+                @foreach (var match in ranked.Take(5))
+                {
+                    <li><strong>@Name(match.Chat)</strong> · @match.Chat.Provider · @DashboardFormat.Machine(match.Chat)
+                        <div>@match.Chat.TurnLabel(Now) · @match.Active active claims on this board · @(match.Chat.UnreadMessages?.ToString() ?? "Unknown") unread</div>
+                        <div>@match.Related related completions out of @match.Total · @match.Accepted accepted unchanged out of @match.Assessed assessed</div>
+                    </li>
+                }
+            </ol>
+            <p class="muted">History counts completions attributed to each chat on this board. Related tasks share an exact target or two title words. Unassessed corrections are excluded.</p>
+        }
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public DashboardBoardRow Row { get; set; } = null!;
+    [Parameter, EditorRequired] public string Repository { get; set; } = "";
+    [Parameter, EditorRequired] public string Board { get; set; } = "";
+    [Parameter, EditorRequired] public IEnumerable<DashboardBoardRow> Tasks { get; set; } = [];
+    [Parameter, EditorRequired] public DashboardSession[] Chats { get; set; } = [];
+    [Parameter] public DateTimeOffset Now { get; set; }
+
+    private string outcome = "", correction = "unassessed", reason = "";
+    private bool saving, saved;
+    private string? notice;
+    private DashboardTaskOutcomeRequest? pending;
+
+    protected override void OnInitialized()
+    {
+        if (Row.Assessment is { } recorded)
+            (outcome, correction, reason) = (recorded.Outcome, recorded.Correction, recorded.Reason);
+    }
+
+    private static string Name(DashboardSession chat) => string.IsNullOrWhiteSpace(chat.Label) ? chat.SessionId : chat.Label;
+    private static string Label(string text) => text.Replace('_', ' ');
+
+    private async Task SaveAsync()
+    {
+        if (saving || saved) return;
+        if (Services.GetService(typeof(HttpClient)) is not HttpClient http) { notice = "Dashboard connection unavailable."; return; }
+        if (string.IsNullOrWhiteSpace(reason) || !TaskOutcomeCodes.Outcomes.Contains(outcome))
+        {
+            notice = "Choose an outcome and give the reason.";
+            return;
+        }
+        var request = new DashboardTaskOutcomeRequest(Repository, Board, Row.TaskId, Row.Version, outcome, correction, reason.Trim(), pending?.RequestId ?? "");
+        if (pending != request) pending = request with { RequestId = Guid.NewGuid().ToString("N") };
+        saving = true;
+        notice = null;
+        try
+        {
+            using var response = await http.PostAsJsonAsync("api/tasks/outcome", pending);
+            if (response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "application/json")
+            {
+                var result = await response.Content.ReadFromJsonAsync<DashboardHumanAnswerResult>();
+                saved = result?.Ok == true;
+            }
+            notice = saved ? "Assessment recorded." : response.StatusCode == System.Net.HttpStatusCode.Conflict
+                ? "The task changed. Reopen it before revising the assessment." : "Assessment refused. Check your session and the task.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            notice = "Receipt unavailable. Retry the unchanged assessment to retrieve the original result.";
+        }
+        finally { saving = false; }
+    }
+
+    private sealed record Candidate(DashboardSession Chat, bool Busy, int Active, int Total, int Related, int Assessed, int Accepted);
+
+    private static IEnumerable<string> Words(string? text) =>
+        (text ?? "").Split([' ', '.', '/', ':', '_', '-'], StringSplitOptions.RemoveEmptyEntries).Where(word => word.Length >= 4);
+
+    private Candidate[] RankCandidates()
+    {
+        var active = Tasks.Where(t => !string.IsNullOrEmpty(t.Owner) && t.LeaseUntil > Now).ToLookup(t => t.Owner);
+        var history = Tasks.Where(t => t.WorkflowState == "completed" && !string.IsNullOrEmpty(t.CompletedBySessionId)).ToLookup(t => t.CompletedBySessionId);
+        var keywords = Words(Row.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool Related(DashboardBoardRow task) =>
+            (!string.IsNullOrWhiteSpace(Row.TaskTarget) && Row.TaskTarget == task.TaskTarget) ||
+            Words(task.Title).Intersect(keywords, StringComparer.OrdinalIgnoreCase).Take(2).Count() == 2;
+        return Chats.Where(c => c.RepositoryId == Repository && !c.IncarnationMismatch && c.Reachable && c.RouteFreshUntil > Now)
+            .Select(chat =>
+            {
+                var previous = history[chat.SessionId].ToArray();
+                var reviewed = previous.Where(t => t.Assessment is { Correction: not "unassessed" }).ToArray();
+                return new Candidate(chat, chat.TurnPhase == "working" && chat.TurnObservedAt >= Now.AddMinutes(-15),
+                    active[chat.SessionId].Count(), previous.Length, previous.Count(Related), reviewed.Length,
+                    reviewed.Count(t => t.Assessment!.Correction == "accepted_unchanged"));
+            })
+            .OrderBy(c => c.Busy).ThenBy(c => c.Active).ThenByDescending(c => c.Related)
+            .ThenByDescending(c => (c.Accepted + 1.0) / (c.Assessed + 2.0))
+            .ThenBy(c => c.Chat.UnreadMessages ?? int.MaxValue).ThenBy(c => c.Chat.SessionId, StringComparer.Ordinal).ToArray();
+    }
+}

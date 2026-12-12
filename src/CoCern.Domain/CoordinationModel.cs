@@ -229,6 +229,7 @@ public static class DueWorkKinds
 public static class Operations
 {
     public const string AnswerHumanBlocker = "__answer_human_blocker";
+    public const string RecordTaskOutcome = "__record_task_outcome";
     public const string ResendHumanAnswer = "__resend_human_answer";
     public const string HumanAnswerDeliveryFailed = "__human_answer_delivery_failed";
     public const string ReturnUnreadHumanAnswers = "__return_unread_human_answers";

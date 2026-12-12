@@ -38,7 +38,12 @@ internal static class TaskBoardAggregate
         var wasCompleted = mutation && board.Task(taskId)?.Workflow?.State == "completed";
         var result = Dispatch(context, board, taskId);
         if (!result.Ok) return result;
-        if (mutation && board.Task(taskId) is { } changedTask && before != changedTask.Json.ToJsonString()) board.MarkChanged(changedTask);
+        if (mutation && board.Task(taskId) is { } changedTask && before != changedTask.Json.ToJsonString())
+        {
+            if (context.Operation != RelayTools.ClaimRenew)
+                TaskJournal.Record(changedTask, before, context);
+            board.MarkChanged(changedTask);
+        }
         if (mutation && !wasCompleted && board.Task(taskId) is { } completed && completed.Workflow?.State == "completed")
             EventWaitSources.TaskCompleted(context, completed);
         // Standing orders run once the triggering change is marked, so their trigger revision is the task's changeRevision.
@@ -71,7 +76,7 @@ internal static class TaskBoardAggregate
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "standing": return StandingPreferences.View(context.State, context.Now);
             case RelayTools.TaskGet when Text(context.Args, "section") is "why" or "delegation" or "conflicts":
                 return TaskInsights.Read(board, taskId, context.Args);
-            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "evidence": return Error(InvalidArguments, new { required = "taskId" });
+            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "evidence" or "timeline" or "checkpoint" or "outcomes": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "resume": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "brief" or "reviewBrief" or "reviewHistory" or "reviewPacket" or "handoff": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0: return context.Args.ContainsKey("sinceRevision") ? DeltaPage(board, context.Args) : ListTasks(board, context);
@@ -114,6 +119,7 @@ internal static class TaskBoardAggregate
             RelayTools.ActionReport or RelayTools.TaskUpdate => Update(context, task),
             RelayTools.SendMessage => SendTaskMessage(context, task),
             Operations.AnswerHumanBlocker => AnswerHumanBlocker(context, task),
+            Operations.RecordTaskOutcome => RecordTaskOutcome(context, task),
             Operations.ResendHumanAnswer => ResendHumanAnswer(context, task),
             _ => Error(UnknownTool)
         };
@@ -222,7 +228,10 @@ internal static class TaskBoardAggregate
         if (section == "resume") return Ok(new { taskId = task.TaskId, archived = true, boardGoal = task.Workflow?.Packet?.Goal, status = "unknown", reason = "archived task has no active claim" }, version);
         if (section == "brief") return Brief(args, task);
         if (section == "handoff") return TaskHandoff.Read(task);
+        if (section == "timeline") return TaskJournal.Timeline(task, args);
+        if (section == "checkpoint") return TaskJournal.Checkpoint(task);
         if (section == "reviewHistory") return Page(TaskReviewHistory.History(task), args) with { Version = version };
+        if (section == "outcomes") return Page((task.Json["outcomeHistory"] as JsonArray)?.OfType<JsonObject>().Reverse() ?? [], args) with { Version = version };
         if (section == "reviewPacket") return TaskReviewHistory.Packet(task, Text(args, "factKey")) is { } packet
             ? Ok(packet, version) : Error(NotFound);
         if (section == "reviewBrief")
@@ -362,8 +371,9 @@ internal static class TaskBoardAggregate
     /// </summary>
     private static JsonObject Recent(BoardTask task)
     {
-        if (ListSections.All(section => task.Section(section).Count <= RelayLimits.RecentTaskEntries)) return task.Json;
+        if (!task.Json.ContainsKey(TaskJournal.Key) && ListSections.All(section => task.Section(section).Count <= RelayLimits.RecentTaskEntries)) return task.Json;
         var copy = task.Json.DeepClone().AsObject();
+        copy.Remove(TaskJournal.Key);
         foreach (var section in ListSections)
         {
             var entries = task.Section(section);
@@ -444,6 +454,8 @@ internal static class TaskBoardAggregate
             if (actionsChanged) { changed = true; stranded++; }
             if (!changed) continue;
             task.Version += 1;
+            TaskJournal.Append(task, context.Now, "handoff", "Worker closed", session,
+                stranded > 0 && actionsChanged ? "Review unfinished actions before recovery." : "Assignment target cleared.");
             board.MarkChanged(task);
             // Each action newly stranded is raised to the managers once, at the revision of this change.
             foreach (var action in newlyStranded) AttentionSources.OnStranded(context, task, action, session, board.TaskRevision);
@@ -613,8 +625,18 @@ internal static class TaskBoardAggregate
             if (completing && workflow[WorkflowRecord.ReviewCommitKey] is { } reviewedCommit)
                 TaskReviewHistory.Capture(task, new JsonObject { ["commit"] = reviewedCommit.DeepClone(), ["baseCommit"] = workflow["reviewBaseCommit"]?.DeepClone() },
                     context.SessionId, context.Now.ToString("O"), "Completed review workflow");
-            if (completing) task.CompletedAt = context.Now;
-            else if (incoming.State != "completed") task.ClearCompletedAt();
+            if (completing)
+            {
+                task.CompletedAt = context.Now;
+                task.Json["completedBySessionId"] = context.SessionId;
+                task.Json["completionVersion"] = version + 1;
+            }
+            else if (incoming.State != "completed")
+            {
+                task.ClearCompletedAt();
+                task.Json.Remove("completedBySessionId");
+                task.Json.Remove("completionVersion");
+            }
             if (completing) unblocked = TaskWorkflow.Unblocked(board, task.TaskId);
         }
         // Attention items for this change commit with it: blocked, failed and review_ready to managers, next_work to each unblocked target.
@@ -653,6 +675,34 @@ internal static class TaskBoardAggregate
 
     private static RelayReply? HumanDecisionOwnerRefusal(JsonObject args) =>
         Text(args, Operations.HumanDecisionOwnerRefusalField) is { Length: > 0 } code ? Error(code) : null;
+
+    private static RelayReply RecordTaskOutcome(AggregateContext context, BoardTask task)
+    {
+        // Only the signed-in dashboard endpoint supplies this internal operation. Preserve earlier
+        // assessments when an operator corrects a label, or when a new completion supersedes one.
+        if (!ExpectedVersionMatches(context.Args, task.Version) || task.Workflow?.State != WorkflowStates.Completed)
+            return VersionConflict(task.Version);
+        var outcome = Text(context.Args, "outcome");
+        var correction = Text(context.Args, "correction");
+        var reason = Text(context.Args, "reason");
+        if (!TaskOutcomeCodes.Outcomes.Contains(outcome) || !TaskOutcomeCodes.Corrections.Contains(correction)
+            || string.IsNullOrWhiteSpace(reason) || reason.Length > 256 || reason.Any(char.IsControl)
+            || !Guid.TryParseExact(Text(context.Args, "requestId"), "N", out _)) return Error(InvalidArguments);
+        var history = (task.Json["outcomeHistory"] ??= new JsonArray()).AsArray();
+        if (history.Count >= 32) return Error(CapacityExceeded);
+        task.Version++;
+        task.UpdatedAt = context.Now;
+        task.UpdatedBy = context.Caller.PrincipalId;
+        history.Add(new JsonObject
+        {
+            ["at"] = context.Now.ToString("O"), ["actor"] = context.Caller.PrincipalId, ["version"] = task.Version,
+            ["workerSessionId"] = task.Json["completedBySessionId"]?.DeepClone(),
+            ["completedAt"] = task.Json[BoardTask.CompletedAtKey]?.DeepClone(),
+            ["completionVersion"] = task.Json["completionVersion"]?.DeepClone(),
+            ["outcome"] = outcome, ["correction"] = correction, ["reason"] = reason
+        });
+        return Ok(new { taskId = task.TaskId }, task.Version);
+    }
 
     private static RelayReply AnswerHumanBlocker(AggregateContext context, BoardTask task)
     {

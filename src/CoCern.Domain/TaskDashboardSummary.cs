@@ -48,6 +48,10 @@ internal static class TaskDashboardSummary
     internal static JsonObject Row(BoardState board, BoardTask task)
     {
         var workflow = task.Workflow;
+        var latestAssessment = (task.Json["outcomeHistory"] as JsonArray)?.LastOrDefault();
+        if (workflow?.State != "completed" || !JsonNode.DeepEquals(latestAssessment?["completionVersion"], task.Json["completionVersion"])
+            || !JsonNode.DeepEquals(latestAssessment?["completedAt"], task.Json[BoardTask.CompletedAtKey]))
+            latestAssessment = null;
         var blockers = workflow?.BlockerList?.OfType<JsonObject>();
         var decisions = blockers?.Where(b => String(b[WorkflowBlocker.KindKey]) == BlockerKinds.HumanDecision)
             .Select(b => WaitingList.HumanDecision(b, task.Json[BoardTask.HumanAnswersKey] as JsonObject)).ToArray() ?? [];
@@ -99,7 +103,9 @@ internal static class TaskDashboardSummary
             ["answersRecorded"] = recordedAnswers.Length, ["answersQueued"] = queued, ["answersFailed"] = failed,
             ["reviewedAt"] = reviewReport?["at"]?.DeepClone(), ["lastResumedAt"] = task.Json[BoardTask.LastResumedAtKey]?.DeepClone(),
             ["completedAt"] = task.Json[BoardTask.CompletedAtKey]?.DeepClone(),
-            ["parentTaskId"] = ParentOf(board, task), ["review"] = review
+            ["parentTaskId"] = ParentOf(board, task), ["review"] = review,
+            ["reportedOutcome"] = String(workflow?.Json["reportedOutcome"]), ["taskTarget"] = Clip(workflow?.Packet?.Target, 256),
+            ["completedBySessionId"] = String(task.Json["completedBySessionId"]), ["assessment"] = latestAssessment?.DeepClone()
         };
     }
 

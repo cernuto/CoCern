@@ -52,7 +52,11 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
                 DateTimeOffset.TryParse(Scalar(item, "reviewedAt"), out var reviewedAt) ? reviewedAt : null,
                 DateTimeOffset.TryParse(Scalar(item, "lastResumedAt"), out var resumedAt) ? resumedAt : null,
                 Scalar(item, "unfinishedAction"), DateTimeOffset.TryParse(Scalar(item, "completedAt"), out var completedAt) ? completedAt : null,
-                item.TryGetProperty("providerRejected", out var rejected) && rejected.GetBoolean());
+                item.TryGetProperty("providerRejected", out var rejected) && rejected.GetBoolean(),
+                Scalar(item, "reportedOutcome"), Scalar(item, "completedBySessionId"),
+                item.TryGetProperty("assessment", out var assessment) && assessment.ValueKind == JsonValueKind.Object
+                    ? new(Scalar(assessment, "outcome")!, Scalar(assessment, "correction")!, Scalar(assessment, "reason")!,
+                        Scalar(assessment, "actor")!, Scalar(assessment, "at")!) : null, Scalar(item, "taskTarget"));
         }).ToArray();
         boards.AuthorizedScope(Context);
         return new(page.GetProperty("snapshotRevision").GetInt64(),
@@ -114,6 +118,20 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
         }).ToArray();
         boards.AuthorizedScope(Context);
         return new(version, reports, page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.Number ? next.GetInt32() : null);
+    }
+
+    public async Task<JsonElement> ReadTaskJournal(string taskId, string section, string? filter, int cursor, long? version)
+    {
+        var (repository, board, caller) = boards.AuthorizedScope(Context);
+        if (section is not ("timeline" or "checkpoint") || string.IsNullOrWhiteSpace(taskId) || cursor < 0 ||
+            filter is { Length: > 12 }) throw new HubException("Invalid task history request.");
+        var args = JsonSerializer.SerializeToElement(new { repositoryId = repository, boardId = board, taskId, section,
+            factKey = filter ?? "", cursor, limit = 6 });
+        var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet, args, Context.ConnectionAborted);
+        boards.AuthorizedScope(Context);
+        if (!reply.Ok || version.HasValue && version != reply.Version) throw new HubException("Task changed or unavailable.");
+        using var json = JsonDocument.Parse(reply.DataJson);
+        return JsonSerializer.SerializeToElement(new { version = reply.Version, data = json.RootElement });
     }
 
     public async Task<JsonElement> ReadTaskInsights(string section, string key, int cursor)

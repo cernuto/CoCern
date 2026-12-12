@@ -1,0 +1,146 @@
+@using System.Net.Http.Json
+@using System.Text.Json
+@implements IDisposable
+@inject HttpClient Http
+
+<section class="surface investigation" aria-labelledby="investigation-title">
+    <h3 id="investigation-title">Investigate task history</h3>
+    <div class="choices" role="group" aria-label="Investigation">
+        @foreach (var (id, title) in Modes)
+        {
+            <button type="button" aria-pressed="@(mode == id ? "true" : "false")" disabled="@busy" @onclick="() => SelectMode(id)">@title</button>
+        }
+    </div>
+    <form @onsubmit="RunInvestigationAsync" @onsubmit:preventDefault>
+        <fieldset disabled="@busy">
+            @if (mode == "compare")
+            {
+                <p>Compare two tasks or two claim generations on one task. Leave generations blank to see all recorded activity in the selected period and the available generations.</p>
+                @foreach (var choice in choices)
+                {
+                    <div class="fields" @key="choice">
+                        <strong>@choice.Side</strong>
+                        <label>Board @choice.Side<input required maxlength="256" @bind="choice.Board" @bind:after="Clear" /></label>
+                        <label>Task @choice.Side<input required maxlength="256" @bind="choice.TaskId" @bind:after="Clear" /></label>
+                        <label>Generation @choice.Side<input inputmode="numeric" pattern="[1-9][0-9]*" maxlength="19" placeholder="All" @bind="choice.Generation" @bind:after="Clear" /></label>
+                    </div>
+                }
+                <small>A generation starts at a recorded pickup and ends at the next pickup or the snapshot. Metrics include all chats on that task in the interval. The time span covers observed calls only.</small>
+            }
+            else if (mode == "replay")
+            {
+                <p>Replay candidate rules against retained task calls. Group consecutive failures with the same chat, task, tool and code. Suggest one checkpoint per run of failed calls once both thresholds are met.</p>
+                <div class="fields">
+                    <label>Repeat within minutes<input type="number" min="1" max="120" required @bind="repeatMinutes" @bind:after="Clear" /></label>
+                    <label>Minimum failures<input type="number" min="2" max="100" required @bind="failureCount" @bind:after="Clear" /></label>
+                    <label>Minimum span in minutes<input type="number" min="1" max="1440" required @bind="stallMinutes" @bind:after="Clear" /></label>
+                </div>
+                <small>Replay excludes known background calls, status reads, waits and renewals. A successful included call resets the failure count. Nothing is sent, suppressed or reassigned.</small>
+            }
+            else
+            {
+                <p>Rank the 15 most frequent tool errors, blocker reports and failed or abandoned actions. Repeated reports may reflect one incident. Seconds measure failed calls only. Total time lost is unknown.</p>
+            }
+            <button type="submit">@(busy ? "Reading snapshot…" : mode switch { "compare" => "Compare selections", "replay" => "Preview rules", _ => "Show failure groups" })</button>
+        </fieldset>
+    </form>
+    @if (message is not null) { <p role="status">@message</p> }
+    @if (report is { } result)
+    {
+        var rows = result.GetProperty("rows");
+        var columns = result.GetProperty("columns");
+        @if (rows.GetArrayLength() == 0) { <p role="status">No matching records in this snapshot.</p> }
+        else
+        {
+            <div class="results" tabindex="0" role="region" aria-label="Investigation results">
+                <table>
+                    <caption>@Repository · @Days days ending @SnapshotAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) · Missing measurements appear as —</caption>
+                    @if (mode == "compare")
+                    {
+                        <thead><tr><th scope="col">Measure</th>@foreach (var item in rows.EnumerateArray()) { <th scope="col">@Display(item[0])</th> }</tr></thead>
+                        <tbody>
+                            @for (var i = 1; i < columns.GetArrayLength(); ++i)
+                            {
+                                <tr><th scope="row">@Display(columns[i])</th>@foreach (var row in rows.EnumerateArray()) { <td>@Display(row[i])</td> }</tr>
+                            }
+                        </tbody>
+                    }
+                    else
+                    {
+                        <thead><tr>@foreach (var column in columns.EnumerateArray()) { <th scope="col">@Display(column)</th> }</tr></thead>
+                        <tbody>
+                            @foreach (var item in rows.EnumerateArray())
+                            {
+                                <tr>@foreach (var cell in item.EnumerateArray()) { <td>@Display(cell)</td> }</tr>
+                            }
+                        </tbody>
+                    }
+                </table>
+            </div>
+            @if (mode == "replay") { <small>Totals repeat for each example. Up to three recent examples appear per rule.</small> }
+            @if (result.GetProperty("truncated").GetBoolean()) { <p role="status">Row limit reached. Some results are omitted.</p> }
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Repository { get; set; } = "";
+    [Parameter] public int Days { get; set; }
+    [Parameter] public DateTimeOffset SnapshotAt { get; set; }
+    private static readonly (string, string)[] Modes =
+        [("failures", "Recurring failures"), ("compare", "Compare executions"), ("replay", "Policy replay")];
+
+    private sealed class Choice(string side)
+    {
+        public string Side { get; } = side;
+        public string Board { get; set; } = "default";
+        public string TaskId { get; set; } = "";
+        public string Generation { get; set; } = "";
+    }
+
+    private readonly Choice[] choices = [new("A"), new("B")];
+    private readonly CancellationTokenSource lifetime = new();
+    private string mode = "failures";
+    private int repeatMinutes = 10, failureCount = 3, stallMinutes = 15;
+    private JsonElement? report;
+    private string? message;
+    private bool busy;
+
+    private void SelectMode(string next) { mode = next; Clear(); }
+    private void Clear() { report = null; message = null; }
+    private static string Display(JsonElement cell) => cell.ValueKind == JsonValueKind.Null ? "—" : cell.ToString();
+
+    private async Task RunInvestigationAsync()
+    {
+        if (busy) return;
+        busy = true;
+        Clear();
+        var url = $"api/analytics?repositoryId={Uri.EscapeDataString(Repository)}&days={Days}&investigation={mode}";
+        if (mode == "compare")
+        {
+            foreach (var choice in choices)
+                url += $"&board{choice.Side}={Uri.EscapeDataString(choice.Board)}&task{choice.Side}={Uri.EscapeDataString(choice.TaskId)}&generation{choice.Side}={Uri.EscapeDataString(choice.Generation)}";
+        }
+        else if (mode == "replay") url += $"&repeatMinutes={repeatMinutes}&stallMinutes={stallMinutes}&failureCount={failureCount}";
+        try
+        {
+            var result = await Http.GetFromJsonAsync<JsonElement>(url, lifetime.Token);
+            if (result.GetProperty("snapshotAt").GetDateTimeOffset().ToUnixTimeSeconds() != SnapshotAt.ToUnixTimeSeconds() ||
+                result.GetProperty("repository").GetString() != Repository || result.GetProperty("mode").GetString() != mode ||
+                result.GetProperty("days").GetInt32() != Days)
+                message = "The snapshot changed. Refresh analytics and try again.";
+            else report = result;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            message = "Check both board and task IDs, claim generations and threshold ranges.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or KeyNotFoundException or InvalidOperationException)
+        {
+            message = "Could not read the investigation. Check analytics availability or choose a shorter period.";
+        }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

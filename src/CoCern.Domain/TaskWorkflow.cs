@@ -97,6 +97,7 @@ internal static class TaskWorkflow
             || workflow[WorkflowRecord.BlockersKey] is not JsonArray blockers) return InvalidWorkflow;
         static bool Value(JsonObject obj, string key, int max) => obj[key] is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) && text.Length <= max;
         if (PacketFields.Any(key => !Value(packet, key, MaxTextLength))) return InvalidWorkflow;
+        if (workflow.ContainsKey("reportedOutcome") && !TaskOutcomeCodes.ValidReport(state, Text(workflow, "reportedOutcome"))) return InvalidWorkflow;
         if (workflow["changeSet"] is not null && (workflow["changeSet"] is not JsonObject changes || changes.Count != 2
             || !TaskReviewHistory.IsCommit(changes["baseCommit"]) || !Value(changes, "branch", 200))) return InvalidWorkflow;
         if (workflow["commits"] is not null && (workflow["commits"] is not JsonArray commits ||

@@ -1,0 +1,16 @@
+.investigation { padding: 1rem; min-width: 0; }
+.investigation h3 { margin: 0 0 .8rem; }
+.choices, .fields { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.fields { margin-bottom: .75rem; }
+.fields label { display: grid; gap: .3rem; flex: 1 1 10rem; min-width: 0; font-size: .85rem; }
+fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+input, button { border: 1px solid var(--border); padding: .5rem .75rem; border-radius: .45rem; color: inherit; background: var(--background); min-width: 0; }
+button { cursor: pointer; }
+button[aria-pressed=true], button[type=submit] { background: var(--primary); color: var(--primary-foreground); }
+button:disabled { opacity: .6; cursor: wait; }
+small { display: block; margin-bottom: 1rem; color: var(--muted-foreground); }
+.results { overflow-x: auto; margin-block: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
+caption { text-align: left; color: var(--muted-foreground); padding-bottom: .5rem; }
+th, td { padding: .5rem; border-bottom: 1px solid var(--border); text-align: left; overflow-wrap: anywhere; min-width: 6rem; }
+th:first-child, td:first-child { min-width: 10rem; }

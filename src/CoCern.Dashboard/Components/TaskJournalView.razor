@@ -1,0 +1,128 @@
+@using Microsoft.AspNetCore.SignalR.Client
+@using System.Text.Json
+@implements IDisposable
+
+<section class="task-journal" aria-label="Task history and recovery">
+    <div class="journal-actions">
+        <button type="button" disabled="@busy" @onclick="CheckpointAsync">Recovery brief</button>
+        <label>Timeline
+            <select @bind="filter" disabled="@busy">
+                <option value="">All events</option>
+                <option value="work">Workflow</option>
+                <option value="claim">Claims</option>
+                <option value="action">Actions</option>
+                <option value="message">Messages</option>
+                <option value="review">Reviews</option>
+                <option value="handoff">Handoffs</option>
+            </select>
+        </label>
+        <button type="button" disabled="@busy" @onclick="TimelineAsync">Show timeline</button>
+        @if (data.HasValue)
+        {
+            <button type="button" disabled="@busy" @onclick="Close">Close history</button>
+        }
+    </div>
+    @if (busy || error is not null) { <p role="status">@(busy ? "Reading retained task activity…" : error)</p> }
+    @if (data is { } page)
+    {
+        @if (mode == "checkpoint")
+        {
+            <h4>Recovery brief · version @version</h4>
+            <p><strong>@Field(page, "nextStep")</strong></p>
+            <p>@Field(page, "caution")</p>
+            <dl>
+                @foreach (var (key, name) in Fields)
+                {
+                    @if (Field(page, key) is { Length: > 0 } value) { <dt>@name</dt><dd>@value</dd> }
+                }
+            </dl>
+            @if (page.TryGetProperty("actions", out var actions) && actions.GetArrayLength() > 0)
+            {
+                <h5>First unfinished attempts</h5>
+                <ul>
+                    @foreach (var action in actions.EnumerateArray())
+                    {
+                        <li>@Field(action, "id") · attempt @Field(action, "attempt") · @Field(action, "status") · restoration @Field(action, "restoration")</li>
+                    }
+                </ul>
+            }
+        }
+        else
+        {
+            <h4>@(category.Length == 0 ? "All retained events" : category) · @Field(page, "total") · newest first</h4>
+            @if (page.TryGetProperty("earlierTransitionsOmitted", out var trimmed) && trimmed.ValueKind == JsonValueKind.True)
+            {
+                <p>Older workflow and claim events have expired.</p>
+            }
+            <ol>
+                @foreach (var entry in page.GetProperty("items").EnumerateArray())
+                {
+                    <li>
+                        <div>@if (entry.TryGetProperty("at", out var stamp) && stamp.TryGetDateTimeOffset(out var when))
+                        {
+                            <time datetime="@when.ToString("O")">@when.ToLocalTime().ToString("g")</time>
+                        }
+                        <strong>@Field(entry, "label")</strong></div>
+                        <details>
+                            <summary>@Field(entry, "kind") · @Field(entry, "actor")</summary>
+                            <p>@Field(entry, "detail")</p>
+                            <small>Task section · @Field(entry, "section")</small>
+                        </details>
+                    </li>
+                }
+            </ol>
+            @if (page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.Number)
+            {
+                <button type="button" disabled="@busy" @onclick="() => LoadAsync(mode, category, next.GetInt32())">Older events</button>
+            }
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HubConnection Connection { get; set; } = null!;
+    [Parameter, EditorRequired] public string TaskId { get; set; } = null!;
+    private readonly CancellationTokenSource lifetime = new();
+    private string mode = "", category = "", filter = "";
+    private string? error;
+    private bool busy;
+    private long? version;
+    private JsonElement? data;
+    private static readonly (string Key, string Label)[] Fields =
+    [
+        ("goal","Goal"), ("state","State"), ("progress","Progress"), ("updatedAt","Task update"), ("blocker","Blocker"),
+        ("lastReport","Last report"), ("decision","Decision"), ("pending","Unfinished actions"), ("stranded","Stranded"),
+        ("owner","Recorded owner"), ("leaseUntil","Recorded lease expiry"), ("reviewCommit","Reviewed revision"),
+        ("implementation","Recent commits"), ("observedCommit","Checkout revision"), ("observedAt","Observed at"),
+        ("observedBranch","Recorded branch"), ("observedMachine","Recorded PC"),
+        ("dirty","Local edits reported"), ("localOnly","Local work"), ("contextRef","Context")
+    ];
+
+    private static string? Field(JsonElement row, string key) =>
+        row.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null ? value.ToString() : null;
+    private void Close() { data = null; error = null; }
+    private Task CheckpointAsync() => LoadAsync("checkpoint", "", 0);
+    private Task TimelineAsync() => LoadAsync("timeline", filter, 0);
+    private async Task LoadAsync(string section, string selected, int cursor)
+    {
+        if (busy) return;
+        busy = true;
+        Close();
+        try
+        {
+            var reply = await Connection.InvokeAsync<JsonElement>("ReadTaskJournal", TaskId, section, selected, cursor,
+                cursor == 0 ? null : version, lifetime.Token);
+            version = reply.GetProperty("version").GetInt64();
+            mode = section;
+            category = selected;
+            data = reply.GetProperty("data");
+        }
+        catch (Exception ex) when (ex is Microsoft.AspNetCore.SignalR.HubException or OperationCanceledException or InvalidOperationException or System.IO.IOException)
+        {
+            error = "Task history unavailable or changed. Reopen it to refresh.";
+        }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

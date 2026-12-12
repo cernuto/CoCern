@@ -1,0 +1,65 @@
+<section class="surface efficiency-section" aria-labelledby="incident-heading">
+    <header>
+        <h3 id="incident-heading">Incidents and recovery</h3>
+        <p>Showing @Report.Groups.Length of @Report.TotalGroups groups across @Report.Samples observations. Updates use the latest rolling hour. Rechecking reads the live sample, cached for up to five seconds.</p>
+        <button type="button" disabled="@Loading" @onclick="Recheck">Recheck activity</button>
+    </header>
+    @if (Report.Truncated)
+    {
+        <p class="read-problem" role="status">The incident window reached its limit. Earlier failures or recoveries may be missing.</p>
+    }
+    @if (Report.Groups.Length == 0)
+    {
+        <p>No matching signals in this sample.</p>
+    }
+    @foreach (var group in Report.Groups)
+    {
+        <details>
+            <summary><strong>@group.RepositoryId · @group.Cause</strong> · @group.Occurrences observations · @group.Recommendation</summary>
+            <p>@group.Chats chats · @group.Tasks identified tasks · @group.Open unresolved episodes</p>
+            <p>First observed @Stamp(group.FirstSeen) · Last observed @Stamp(group.LastSeen)</p>
+            @if (group.RecoveredAt is { } recovered)
+            {
+                <p>Recovery observed @Stamp(recovered)</p>
+            }
+            @if (group.Examples.Length > 0)
+            {
+                <ul>
+                    @foreach (var item in group.Examples)
+                    {
+                        <li><a href="@TaskLink(group.RepositoryId, item)">@item.BoardId / @item.TaskId</a></li>
+                    }
+                </ul>
+                @if (group.Examples.Length < group.Tasks) { <p>Showing @group.Examples.Length affected tasks.</p> }
+            }
+        </details>
+    }
+    <details>
+        <summary>Shadow recommendations · No changes applied</summary>
+        <p>These rules replay on refresh. No chat is stopped, message hidden, claim changed or task reassigned.</p>
+        <div class="efficiency-scroll">
+            <table class="metrics-table">
+                <thead><tr><th scope="col">Would recommend</th><th scope="col">Consistent</th><th scope="col">Counterexamples</th><th scope="col">Pending</th></tr></thead>
+                <tbody>
+                    @foreach (var rule in Report.Rules)
+                    {
+                        <tr><th scope="row">@rule.Name</th><td>@rule.Consistent</td><td>@rule.Counterexamples</td><td>@rule.Pending</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p>Grouping compares episodes with the same repository and cause. All recovered counts as consistent, mixed results as a counterexample. Checkpoints compare against a later published handoff or different chat acquiring the task. Reassignment checks for a new claiming chat. Recovery without a matching follow-up counts against the suggestion. Pending means no outcome observed.</p>
+        <p>These signals describe coordination activity only. A recovery can be a successful call to the same tool, a task returning to ready or completed, or a new milestone after high usage. Coincidence does not establish cause or operator approval.</p>
+        <p>Three consecutive matching failures suggest a checkpoint. Six matches or a six-step alternating failure pattern suggest a handoff. A technical block lasting 30 minutes suggests reassignment. At least eight calls and 12,000 estimated relay tokens without an observed task update or action report suggest saving progress. Background calls, event waits, inbox checks, status reads and renewals are excluded.</p>
+    </details>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DashboardIncidentReport Report { get; set; } = null!;
+    [Parameter] public EventCallback Recheck { get; set; }
+    [Parameter] public bool Loading { get; set; }
+
+    private static string Stamp(DateTimeOffset value) => value.ToLocalTime().ToString("g");
+    private static string TaskLink(string repository, DashboardIncidentTask example) =>
+        $"tasks?repository={Uri.EscapeDataString(repository)}&board={Uri.EscapeDataString(example.BoardId)}&task={Uri.EscapeDataString(example.TaskId)}";
+}

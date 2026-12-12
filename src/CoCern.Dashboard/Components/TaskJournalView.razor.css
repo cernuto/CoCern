@@ -1,0 +1,9 @@
+.task-journal { margin-block: .75rem; overflow-wrap: anywhere; }
+.journal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.task-journal dl { display: grid; grid-template-columns: minmax(6rem, 26%) 1fr; gap: .25rem .75rem; }
+.task-journal dd { margin: 0; }
+.task-journal ol { margin: 1rem; padding: 0; list-style: none; }
+.task-journal li { border-inline-start: 2px solid currentColor; padding: .4rem .85rem; }
+.task-journal time { display: inline-block; margin-inline-end: 1rem; font-variant-numeric: tabular-nums; }
+.task-journal summary { cursor: pointer; }
+.task-journal details p { white-space: pre-wrap; }

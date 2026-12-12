@@ -36,13 +36,14 @@
         }
     }
     <div class="installation-actions">
+        <a class="connection-export" href="api/connect/support-report" download="cocern-support.json">Download support report</a>
         <BbButton Type="ButtonType.Button" Variant="ButtonVariant.Outline" Disabled="@_busy" OnClick="ReadConnectionTracesAsync">@(_busy ? "Reading…" : "Refresh traces")</BbButton>
         @if (_snapshot is { Unavailable: null, Events.Length: > 0 })
         {
             <a class="connection-export" href="api/connect/diagnostics?download=true" download="cocern-connection-diagnostics.json">Download diagnostics</a>
         }
     </div>
-    <p class="table-footnote">Stages can overlap; totals are measured separately. Time before the client sends a request is not measured. Exports contain timing metadata, without credentials or message contents.</p>
+    <p class="table-footnote">The support report includes versions, numbered PCs, connection and wake signals, storage status and suggested checks. It omits names, credentials, paths and message contents. Trace stages can overlap.</p>
 </BbCard>
 
 @code {

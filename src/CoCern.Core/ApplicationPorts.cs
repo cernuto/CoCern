@@ -75,6 +75,8 @@ public sealed record ActivityEvent
     public const string EffectRefused = "effect_refused";
     public const string BoardReadRule = "board_read_rule";
     public const string PickupContext = "pickup_context";
+    public const string TaskBlocker = "task_blocker";
+    public const string TaskHandoff = "task_handoff";
 
     public DateTimeOffset Timestamp { get; init; }
     public string Kind { get; init; } = Call;

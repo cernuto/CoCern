@@ -28,6 +28,7 @@ public sealed record DashboardEfficiencySnapshot
     public bool BaselineComparable { get; init; }
     public string? BaselineComparisonUnavailable { get; init; }
     public long DroppedActivityEvents { get; init; }
+    public DashboardIncidentReport? Incidents { get; init; }
     public string[] Notes { get; init; } = [];
 }
 

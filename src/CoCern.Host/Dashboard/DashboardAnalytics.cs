@@ -36,6 +36,8 @@ public sealed class DashboardAnalytics(IAnalyticsTool tool, IServiceProvider ser
         // The tool's wire timestamp has second precision. Check the actual source timestamp too,
         // so a refresh twice in one second cannot produce a mixed comparison.
         var source = services.GetService<IAnalyticsQueries>() as AnalyticsService;
+        if (context.Request.Query.ContainsKey("investigation"))
+            return await InvestigateAsync(context, source, repository, days);
         var sourceAt = source?.SnapshotAt;
         var sourcePath = source?.SnapshotPath;
         var snapshot = new DashboardAnalyticsSnapshot { RepositoryId = repository, Days = days, Message = UnknownHistory };
@@ -148,6 +150,33 @@ public sealed class DashboardAnalytics(IAnalyticsTool tool, IServiceProvider ser
         {
             RepositoryId = repository, Days = days, Status = status, Message = message
         });
+    }
+
+    private static async Task<IResult> InvestigateAsync(HttpContext context, AnalyticsService? source, string repository, int days)
+    {
+        context.Response.Headers.CacheControl = "private, no-store";
+        if (source is null) return Results.StatusCode(503);
+        var query = context.Request.Query;
+        if (query.Any(pair => pair.Value.Count != 1)) return Results.BadRequest();
+        int Limit(string name) => int.TryParse(query[name], NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : -1;
+        (string, string, long) Choice(string side)
+        {
+            var generation = query["generation" + side].ToString();
+            return (query["board" + side].ToString(), query["task" + side].ToString(),
+                generation.Length == 0 ? 0 : long.TryParse(generation, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : -1);
+        }
+        var mode = query["investigation"].ToString();
+        try
+        {
+            var data = await source.RunInvestigationAsync(repository, days, mode, Choice("A"), Choice("B"),
+                Limit("repeatMinutes"), Limit("stallMinutes"), Limit("failureCount"), context.RequestAborted);
+            var payload = new { repository, days, mode, data.SnapshotAt, data.Columns, data.Rows, data.Truncated };
+            return JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions).Length <= RelayLimits.MaxAnalyticsReplyBytes
+                ? Results.Ok(payload) : Results.StatusCode(413);
+        }
+        catch (AnalyticsException ex) when (ex.Error == AnalyticsError.InvalidArguments) { return Results.BadRequest(); }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { throw; }
+        catch (Exception) { return Results.StatusCode(503); }
     }
 
     /// <summary>
