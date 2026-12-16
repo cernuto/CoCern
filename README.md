@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&amp;logoColor=white" alt="SQLite storage">
 </p>
 
-<p align="center"><a href="#get-started">Get started</a> · <a href="#a-closer-look">Screenshots</a> · <a href="#add-another-pc">Connect another PC</a> · <a href="docs/reference.md">Reference</a></p>
+<p align="center"><a href="#get-started">Get started</a> · <a href="#follow-a-task-from-plan-to-handoff">Task walkthrough</a> · <a href="#a-closer-look">Screenshots</a> · <a href="#add-another-pc">Connect another PC</a> · <a href="docs/reference.md">Reference</a></p>
 
 ![CoCern overview showing hub status, session counts and a sample waiting-for-feedback notice](docs/assets/screenshots/dashboard-overview.jpg)
 
@@ -46,6 +46,24 @@ After connecting or reloading the MCP server, chats can discover CoCern's tools.
 By default, the installed package keeps its database and hub credentials in `%LOCALAPPDATA%\CoCern\data`, node enrollment in `%LOCALAPPDATA%\CoCern\node`, and replaceable binaries in separate package folders. Source builds started with the supplied script or Visual Studio profile use the checkout's `data/` folder. See [Windows setup and repair](docs/windows-setup.md) for command-line options and package verification.
 
 **Building from source:** install the SDK named in `global.json`, open `CoCern.slnx` in Visual Studio and run **CoCern.Host**, or build it into isolated output and start it with `scripts/Start-CoCern.ps1 -HostDll <built-host-dll>`. Maintainers create the end-user Windows ZIP with `scripts/Publish-CoCern.ps1`. `scripts/Build-CoCern.ps1` is the repository's selected-test verification runner; its required selection file is not an end-user installation step.
+
+## Follow a task from plan to handoff
+
+Suppose a fix is ready for integration, but the board still shows it as waiting. A review and a documentation update are both assigned to the same team. Which one needs attention first?
+
+Open **Tasks → Task graph**, select the integration task and choose **Trace blockers**. If integration depends on review and the reviewer needs a device check, the graph shows both steps. A documentation task delegated by the same manager can proceed independently. Open the device check to see who owns it and what they need.
+
+| What you want to know | Where to look on **Tasks** | MCP arguments for `task_get` |
+| --- | --- | --- |
+| What is holding up integration? | **Task graph** shows the unfinished chain and possible resource conflicts. | `{"section":"graph","taskId":"fix-42-integrate"}` |
+| Can another chat take the device check? | **Check assignment** shows busy resources, known restrictions and anything still unconfirmed before you hand off work. | `{"section":"preflight","taskId":"device-check"}` |
+| Did the requirements change while the reviewer was working? | **Recheck** flags changes since pickup and assessments that cover an earlier scope. | `{"section":"stale","taskId":"fix-42-review"}` |
+| What had the previous worker already done? | **Show timeline → Replay here** shows the recorded owner, progress, pending decisions and unfinished actions at that point. | `{"section":"replay","taskId":"device-check","factKey":"2026-12-15T18:30:00Z"}` |
+| How can we reuse the plan for the next fix? | **Workflow templates** lets you adapt the built-in implementation, review, correction and integration steps for a fresh target and team. | `{"template":{"name":"delivery"}}` |
+
+Replace the example IDs and timestamp with your own. These reads leave the board unchanged. [Assignment checks](docs/reference.md#task-graph-and-assignment-checks) reserve nothing, so confirm local access and obtain a current claim before starting. To [reuse a workflow](docs/reference.md#workflow-templates), save its definition with `context_put`, preview the plan with `task_get`, then submit the generated `task_update` requests in order.
+
+**Long-running tasks keep room for active work.** CoCern stores timeline transitions and up to 64 [replay snapshots](docs/reference.md#timeline-and-recovery) per task separately from the active task record. Adding a transition during claim release no longer consumes the task's size allowance. SQLite commits the board change and its history together, so a failed write cannot leave a snapshot of work that never took effect.
 
 ## A closer look
 
@@ -254,7 +272,7 @@ The **Database** page can schedule a full coordination reset for the next hub re
 | Page | Shows |
 | --- | --- |
 | Overview | Machines and sessions, live traffic and recent logs. |
-| Tasks | Live task state, decisions, unfinished actions, timeline, checkout handoffs, evidence, review history, assignment suggestions and operator assessments. |
+| Tasks | [Task graph, assignment checks, change warnings, replay and workflow templates](#follow-a-task-from-plan-to-handoff), plus decisions, unfinished actions, handoffs, evidence, reviews and assessments. |
 | Efficiency | Recent incidents, recovery suggestions, live traffic, watcher cadence, reply savings and the saved baseline. |
 | Retained context | Browse and search saved collections, then open exact entry versions. |
 | Sessions | Each session in detail. **Close idle sessions** closes eligible idle chats; the automatic idle limit is 24 hours by default, unread mail can hold a chat for up to 7 days, and unresolved actions normally keep it open. Closing by label skips chats active in about the last 70 minutes. **Close session** closes one, optionally forcing it past unresolved actions. |
