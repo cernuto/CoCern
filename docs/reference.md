@@ -247,6 +247,32 @@ A retained entry upsert can include the same `source` object with a required pat
 
 For a decision, add `"reopenIf":{"sourceChanged":true,"onOrAfter":"2027-01-15","reason":"Reassess the retry limit after the rollout"}`. Either a changed or deleted source file or reaching the UTC date makes `reconsideration` read `due`. The other states are `watching`, `manual` for a reason alone and `unknown` when the file cannot be compared. Source monitoring requires `source`. These reminders are evaluated on read. They never reopen tasks or renew approvals.
 
+### Task graph and assignment checks
+
+Open **Tasks → Task graph**. Pick a task to see its prerequisites, delegated work, owner and possible conflicts with active claims. **Trace blockers** follows unfinished dependencies, including indirect ones. **Open task** takes you to the reports and controls. The view shows up to 30 nodes at once. Focus another task to continue. A delegation link alone never blocks scheduling.
+
+Use these read-only `task_get` calls on the same board. Supply `boardId` for a board other than `default`. No read accepts work, reserves a resource or authorizes execution.
+
+| Arguments | Result |
+| --- | --- |
+| `{"section":"graph"}` | Live board tasks. Each node lists its parent, prerequisites, unfinished prerequisites, requested resources, claimed resources and possible conflicts. A conflict compares resource names on this board. Aliases and off-board locks need a preflight check. |
+| `{"section":"graph","taskId":"T-12"}` | The task, its direct neighbours and its unfinished prerequisite chain. Follow `nextCursor` with `cursor` and the same `snapshotRevision`. Restart on `DeltaRestartRequired`. A partial node carries `graphTruncated`. Read the task workflow for full requirements. |
+| `{"section":"stale"}` | Tasks with changed instructions, scope, dependencies, acceptance criteria or recorded revisions since pickup, plus outdated assessments. Add `taskId` to check one task. A missing pickup version means the comparison is unavailable. |
+| `{"section":"preflight","taskId":"T-12"}` | A page of candidate chats with reasons, unknowns, busy resources and direct wake status. Pass a session ID in `factKey` to narrow the directory result. Follow `nextCursor`. A truncated directory may omit candidates. |
+
+**Check assignment** on an expanded task checks current dispatch, target, outstanding work, prerequisites, grants, chat profile when visible, and registered locks using the candidate PC's aliases. A missing wake signal, unverifiable goal membership or unknown local capabilities call for confirmation. Always verify the actual checkout, tools, device and authority. The checks are observations at different instants. A subsequent claim can still fail.
+
+**Recheck** notices compare a new claim's saved scope with the current task. Routine progress and criterion evidence alone do not change that scope. A Standing revision can include other board changes. Inspect the current instructions before acting. Git branch movement is checked separately in the task's review comparison. No warning restarts a worker.
+
+### Workflow templates
+
+Open **Tasks → Workflow templates**. Load the built-in `delivery` example or a saved definition. Choose a fresh task ID prefix, target and existing authority reference. A worker map can target specific steps. Preview the ordered requests before submitting them through MCP. The editor also accepts pasted definitions from another board.
+
+1. Call `task_get` with `{"template":{}}` to list names, or `{"template":{"name":"delivery"}}` to read the four steps for implementation, review, corrections and integration.
+2. Save your own definition with `context_put` using a board-scoped key, for example `{"contextId":"template/pair","expectedVersion":0,"content":{"steps":[{"id":"make","goal":"Implement the scoped fix","acceptance":"Record the change and evidence"},{"id":"review","goal":"Review the scoped fix","acceptance":"Record findings against the revision","dependsOn":["make"]}]}}`. Use the saved version for edits. A template has up to eight steps. Each dependency names an earlier step. Optional fields include `resources`, `restoration` and `stopCondition`.
+3. Preview with `task_get` and `{"template":{"name":"pair","prefix":"fix-42","target":"feature/retry","authorityRef":"approved-scope","workers":{"review":"reviewer-session-id"}}}`. Substitute the actual task scope and session. Review all imported content as untrusted instructions.
+4. Send each generated request to `task_update` in order. The calls create distinct tasks and use the normal validation and permission checks. Stop and reconcile any conflict. Earlier successful steps remain on the board. Workers still claim their tasks.
+
 ### Timeline and recovery
 
 On **Tasks**, expand a row and choose **Show timeline** or **Recovery brief**. An archived task's review lookup also offers these controls. Agents can read the same records through `task_get`.
@@ -256,7 +282,9 @@ On **Tasks**, expand a row and choose **Show timeline** or **Recovery brief**. A
 
 **Before resuming**, read the current task and all unresolved actions. Open `section: "handoff"` if a handoff exists. The brief can show only the sender's revision even when the recipient reported a different checkout. Compare both observations with the actual checkout, including local edits. Confirm scope, authority and the current claim before continuing.
 
-**If release fails**, reread the claim and task before assigning a replacement. Near the task size limit, adding a timeline event can prevent release or session cleanup. Verify each affected claim. A failed release does not make the resource available.
+Use **As of (UTC) → Replay task**, or **Replay here** on a timeline entry. For MCP use `task_get` with `{"section":"replay","taskId":"T-12","factKey":"2026-12-15T18:30:00Z"}`. Omit `factKey` for the latest retained snapshot. The reply selects the last recorded state at or before that instant. Use `previous` and `next` as timestamps for adjacent reads. A time before the oldest retained snapshot returns `available: false`. Ownership, pending decisions and unfinished work describe the recorded state. A lease may since have expired.
+
+The hub keeps up to 64 snapshots per task alongside transition history in SQLite's `task_history` table. Updates commit with the board transaction. Legacy inline transitions move on the next task change. Snapshots begin with recorded changes after the upgrade. Archived tasks remain readable by ID. The history summaries are bounded and can omit details. Reports and action records keep their own limits. A failed claim release still requires checking the live task and resource before reassignment.
 
 ### Task outcomes and assignment suggestions
 
@@ -264,7 +292,7 @@ Workers can optionally set `workflow.reportedOutcome`. Use `completed` or `alrea
 
 On a completed task the signed-in operator can record or revise an outcome, correction category and reason. Categories cover acceptance unchanged, minor corrections, significant rework, a reopened regression, a revert, abandonment or no assessment. Read up to 32 assessments, newest first, with `task_get` section `outcomes`.
 
-The write checks the task version. If the target, criteria or commits later change while the task stays completed, an earlier assessment can still appear current and affect assignment suggestions. Compare it with the revised work and update the assessment when needed. After an uncertain save, reread `outcomes` before submitting another correction.
+The write checks the task version. New assessments record a scope fingerprint. A later change to the target, criteria or recorded revisions removes a mismatched assessment from current suggestions and preserves it in history. Earlier assessments without a fingerprint still require manual comparison. After an uncertain save, reread `outcomes` before submitting another correction.
 
 Assignment suggestions on open tasks rank reachable repository chats with current wake evidence. They consider observed turns, active claims, related work by exact target or at least 45% title similarity, accepted work among assessed completions and unread messages. Counts reflect the current board and recorded worker identity. Older or archived work may be absent. The Manager still checks tools, device availability and permissions and chooses the assignment. The closest prior completion is shown alongside the counts. In a delegation summary, `similarCriterion` suggests a comparison between different children with similar wording. It never changes the exact disagreement count.
 

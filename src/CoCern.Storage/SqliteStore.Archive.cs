@@ -14,6 +14,14 @@ public sealed partial class SqliteStore : ITaskArchive
 {
     // Part of schema v2 (not yet shipped), created idempotently on every start.
     private const string ArchiveSchema = """
+        CREATE TABLE IF NOT EXISTS task_history (
+            repository_id TEXT NOT NULL,
+            board_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            json TEXT NOT NULL,
+            PRIMARY KEY (repository_id, board_id, task_id)
+        );
+
         CREATE TABLE IF NOT EXISTS task_archive (
             repository_id TEXT NOT NULL,
             board_id TEXT NOT NULL,
@@ -86,18 +94,50 @@ public sealed partial class SqliteStore : ITaskArchive
                 writer.Upsert(AggregateKinds.Board, reader.GetString(2), reader.GetString(3), new SearchEntry(document, SearchExtraction.ArchivedMarker));
     }
 
+    private const string HistoryRead = "SELECT json FROM task_history WHERE repository_id=$repository AND board_id=$board AND task_id=$task;";
+
+    private void WriteTaskHistory(SqliteTransaction transaction, GrainId grainId, IReadOnlyList<TaskHistoryWrite> writes)
+    {
+        var board = BoardOf(grainId.Key.ToString());
+        using var read = Command(HistoryRead, transaction);
+        using var save = Command("""
+            INSERT INTO task_history(repository_id, board_id, task_id, json)
+            VALUES ($repository, $board, $task, $json)
+            ON CONFLICT(repository_id, board_id, task_id) DO UPDATE SET json=excluded.json;
+            """, transaction);
+        foreach (var write in writes)
+        {
+            BindTask(read, write.RepositoryId, board, write.TaskId);
+            BindTask(save, write.RepositoryId, board, write.TaskId);
+            save.Parameters.AddWithValue("$json", write.Merge(read.ExecuteScalar() as string));
+            save.ExecuteNonQuery();
+        }
+    }
+
+    private static void BindTask(SqliteCommand command, string repositoryId, string boardId, string taskId)
+    {
+        command.Parameters.Clear();
+        command.Parameters.AddWithValue("$repository", repositoryId);
+        command.Parameters.AddWithValue("$board", boardId);
+        command.Parameters.AddWithValue("$task", taskId);
+    }
+
+    public Task<string?> ReadTaskHistoryAsync(string repositoryId, string boardId, string taskId, CancellationToken cancellationToken = default) =>
+        ReadTaskDocumentAsync(HistoryRead, repositoryId, boardId, taskId, cancellationToken);
+
+    public Task<string?> ReadArchivedTaskAsync(string repositoryId, string boardId, string taskId, CancellationToken cancellationToken = default) =>
+        ReadTaskDocumentAsync("SELECT json FROM task_archive WHERE repository_id=$repository AND board_id=$board AND task_id=$task;", repositoryId, boardId, taskId, cancellationToken);
+
     /// <summary>Reads on the read-only connection, which sees the last commit without waiting on the writer.</summary>
-    public async Task<string?> ReadArchivedTaskAsync(string repositoryId, string boardId, string taskId, CancellationToken cancellationToken = default)
+    private async Task<string?> ReadTaskDocumentAsync(string sql, string repositoryId, string boardId, string taskId, CancellationToken cancellationToken)
     {
         await _searchGate.WaitAsync(cancellationToken);
         try
         {
             if (_searchConnection is not { } connection) return null;
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT json FROM task_archive WHERE repository_id=$repository AND board_id=$board AND task_id=$task;";
-            command.Parameters.AddWithValue("$repository", repositoryId);
-            command.Parameters.AddWithValue("$board", boardId);
-            command.Parameters.AddWithValue("$task", taskId);
+            command.CommandText = sql;
+            BindTask(command, repositoryId, boardId, taskId);
             return await command.ExecuteScalarAsync(cancellationToken) as string;
         }
         finally { _searchGate.Release(); }

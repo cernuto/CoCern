@@ -7,7 +7,10 @@ public sealed record DashboardBoardRow(string TaskId, long Version, string? Owne
     DashboardReview? Review = null, bool HumanDecisionsAnswered = false, int AnswersRecorded = 0, int AnswersQueued = 0, int AnswersFailed = 0,
     DateTimeOffset? ReviewedAt = null, DateTimeOffset? LastResumedAt = null, string? UnfinishedAction = null, DateTimeOffset? CompletedAt = null,
     bool ProviderRejected = false, string? ReportedOutcome = null, string? CompletedBySessionId = null,
-    DashboardTaskAssessment? Assessment = null, string? TaskTarget = null);
+    DashboardTaskAssessment? Assessment = null, string? TaskTarget = null,
+    string[]? Prerequisites = null, string[]? UnfinishedPrerequisites = null, string[]? RequiredResources = null,
+    string[]? HeldResources = null, string[]? StaleReasons = null, string[]? ResourceConflicts = null,
+    bool GraphTruncated = false, long? PickupStanding = null);
 
 public sealed record DashboardTaskAssessment(string Outcome, string Correction, string Reason, string Actor, string At);
 
@@ -18,4 +21,5 @@ public sealed record DashboardReview(string Commit, int? PullRequest, string Bra
 public sealed record DashboardReportPage(long Version, string[] Reports, int? NextCursor);
 public sealed record DashboardRevisionComparison(string? PullRequestUrl, int? NewerCommits);
 
-public sealed record DashboardBoardPage(long Revision, int? NextCursor, DashboardBoardRow[] Items, bool Restart = false, DateTimeOffset? SampledAt = null);
+public sealed record DashboardBoardPage(long Revision, int? NextCursor, DashboardBoardRow[] Items, bool Restart = false,
+    DateTimeOffset? SampledAt = null, long? StandingRevision = null);

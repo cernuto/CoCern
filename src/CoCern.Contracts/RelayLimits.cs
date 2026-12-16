@@ -3,6 +3,15 @@ namespace CoCern.Contracts;
 /// <summary>Wire and record bounds shared by the hub, its domain and its clients.</summary>
 public static class RelayLimits
 {
+    public const int GraphEnvelopeReserve = 2048;
+    public const int GraphConflictLimit = 8;
+    public const int PreflightPageSize = 6;
+    public const int PreflightProbeLimit = 32;
+    public const int MaxTemplateSteps = 8;
+    public const int MaxTemplateName = 64;
+    public const int MaxTemplatePage = 32;
+    public const int MaxSharedNoteBytes = 16_384;
+
     /// <summary>Largest public request or reply envelope, in UTF-8 bytes.</summary>
     public const int MaxPayloadBytes = 32_768;
 
@@ -127,6 +136,9 @@ public static class RelayLimits
     /// <summary>A board's archive sweep that fails waits this long before it runs again.</summary>
     public const int ArchiveRetryMinutes = 60;
     public const int MaxTaskBytes = 262_144;
+    public const int TaskHistorySnapshots = 64;
+    public const int TaskHistoryTransitions = 32;
+    public const int TaskHistoryTransitionChars = 8192;
     public const int MaxReportBytes = 8_192;
     public const int MaxClaimResources = 16;
     public const int MaxAcknowledgedMessages = 50;

@@ -72,6 +72,9 @@ internal static class RelayRequestGuard
         foreach (var numeric in IntegerFields) if (args.ContainsKey(numeric) && args[numeric] is null) args.Remove(numeric);
         if (NotWholeNumber(args) is { } numberField) return Replies.Error(InvalidArguments, new { field = numberField });
         if (tool.Name == RelayTools.ContextPut && args["content"] is null) return Replies.Error(InvalidArguments, new { field = "content" });
+        if (tool.Name == RelayTools.TaskGet && args.ContainsKey("template") &&
+            new[] { "taskId", "section", "draft", "factKey", "sinceRevision", "snapshotRevision", "snapshotTag", "openOnly", "includeDetails", "ifNoneMatch" }.Any(args.ContainsKey))
+            return Replies.Error(InvalidArguments, new { field = "template" });
         if (tool.Name == RelayTools.TaskGet && args.ContainsKey("nativeGoal") && Text(args, "section") != "resume")
             return Replies.Error(InvalidArguments, new { field = "nativeGoal", requiredSection = "resume" });
         foreach (var flag in new[] { "includeNextWork", "attention", "attentionDetail", "seen", "headersOnly", "presentStanding", "includeStale", "includeDetails", "openOnly" })

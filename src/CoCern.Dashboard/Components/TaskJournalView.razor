@@ -17,6 +17,10 @@
             </select>
         </label>
         <button type="button" disabled="@busy" @onclick="TimelineAsync">Show timeline</button>
+        <label>As of (UTC)
+            <input type="datetime-local" step="1" value="@asOf" @onchange="e => asOf = e.Value?.ToString() ?? string.Empty" disabled="@busy" />
+        </label>
+        <button type="button" disabled="@busy" @onclick="() => ReplaySnapshotAsync(asOf)">@(asOf.Length == 0 ? "Latest snapshot" : "Replay task")</button>
         @if (data.HasValue)
         {
             <button type="button" disabled="@busy" @onclick="Close">Close history</button>
@@ -25,18 +29,49 @@
     @if (busy || error is not null) { <p role="status">@(busy ? "Reading retained task activity…" : error)</p> }
     @if (data is { } page)
     {
-        @if (mode == "checkpoint")
+        @if (mode == "replay")
         {
-            <h4>Recovery brief · version @version</h4>
-            <p><strong>@Field(page, "nextStep")</strong></p>
+            <h4>Task replay · @Field(page, "retained") snapshots retained</h4>
+            <div class="journal-actions">
+                <button type="button" disabled="@(busy || Field(page, "previous") is null)" @onclick='() => ReplaySnapshotAsync(Field(page, "previous"))'>Earlier</button>
+                <button type="button" disabled="@(busy || Field(page, "next") is null)" @onclick='() => ReplaySnapshotAsync(Field(page, "next"))'>Later</button>
+                @if (Field(page, "latest") is { } latest)
+                {
+                    <button type="button" disabled="@busy" @onclick="() => ReplaySnapshotAsync(latest)">Latest retained</button>
+                }
+            </div>
+            @if (page.GetProperty("earlierSnapshotsOmitted").GetBoolean()) { <p>Earlier snapshots have expired.</p> }
             <p>@Field(page, "caution")</p>
+        }
+        @if (mode == "checkpoint" || mode == "replay" && page.GetProperty("available").GetBoolean())
+        {
+            var record = mode == "replay" ? page.GetProperty("snapshot") : page;
+            @if (mode == "checkpoint")
+            {
+                <h4>Recovery brief · version @version</h4>
+                <p><strong>@Field(record, "nextStep")</strong></p>
+                <p>@Field(record, "caution")</p>
+            }
+            else
+            {
+                <h5>@Field(record, "at") · version @Field(record, "version") · board revision @Field(record, "revision")</h5>
+                <p>@Field(record, "pendingDecisions") unanswered of @Field(record, "decisionCount") human decisions</p>
+                @foreach (var question in record.GetProperty("decisions").EnumerateArray())
+                {
+                    <p><strong>@Field(question, "question")</strong> · @(Field(question, "answer") ?? "Awaiting answer")</p>
+                }
+                @if (record.GetProperty("resourceCount").GetInt32() > 0)
+                {
+                    <p>Claimed resources (@Field(record, "resourceCount")) · @string.Join(", ", record.GetProperty("resources").EnumerateArray().Select(v => v.GetString()))</p>
+                }
+            }
             <dl>
                 @foreach (var (key, name) in Fields)
                 {
-                    @if (Field(page, key) is { Length: > 0 } value) { <dt>@name</dt><dd>@value</dd> }
+                    @if (Field(record, key) is { Length: > 0 } value) { <dt>@name</dt><dd>@value</dd> }
                 }
             </dl>
-            @if (page.TryGetProperty("actions", out var actions) && actions.GetArrayLength() > 0)
+            @if (record.TryGetProperty("actions", out var actions) && actions.GetArrayLength() > 0)
             {
                 <h5>First unfinished attempts</h5>
                 <ul>
@@ -47,7 +82,7 @@
                 </ul>
             }
         }
-        else
+        else if (mode == "timeline")
         {
             <h4>@(category.Length == 0 ? "All retained events" : category) · @Field(page, "total") · newest first</h4>
             @if (page.TryGetProperty("earlierTransitionsOmitted", out var trimmed) && trimmed.ValueKind == JsonValueKind.True)
@@ -61,6 +96,7 @@
                         <div>@if (entry.TryGetProperty("at", out var stamp) && stamp.TryGetDateTimeOffset(out var when))
                         {
                             <time datetime="@when.ToString("O")">@when.ToLocalTime().ToString("g")</time>
+                            <button type="button" disabled="@busy" @onclick="() => ReplaySnapshotAsync(stamp.GetString())">Replay here</button>
                         }
                         <strong>@Field(entry, "label")</strong></div>
                         <details>
@@ -84,6 +120,7 @@
     [Parameter, EditorRequired] public string TaskId { get; set; } = null!;
     private readonly CancellationTokenSource lifetime = new();
     private string mode = "", category = "", filter = "";
+    private string asOf = "";
     private string? error;
     private bool busy;
     private long? version;
@@ -92,7 +129,7 @@
     [
         ("goal","Goal"), ("state","State"), ("progress","Progress"), ("updatedAt","Task update"), ("blocker","Blocker"),
         ("lastReport","Last report"), ("decision","Decision"), ("pending","Unfinished actions"), ("stranded","Stranded"),
-        ("owner","Recorded owner"), ("leaseUntil","Recorded lease expiry"), ("reviewCommit","Reviewed revision"),
+        ("owner","Recorded owner"), ("generation","Claim generation"), ("leaseUntil","Recorded lease expiry"), ("reviewCommit","Reviewed revision"),
         ("implementation","Recent commits"), ("observedCommit","Checkout revision"), ("observedAt","Observed at"),
         ("observedBranch","Recorded branch"), ("observedMachine","Recorded PC"),
         ("dirty","Local edits reported"), ("localOnly","Local work"), ("contextRef","Context")
@@ -103,6 +140,7 @@
     private void Close() { data = null; error = null; }
     private Task CheckpointAsync() => LoadAsync("checkpoint", "", 0);
     private Task TimelineAsync() => LoadAsync("timeline", filter, 0);
+    private Task ReplaySnapshotAsync(string? instant) => LoadAsync("replay", instant ?? "", 0);
     private async Task LoadAsync(string section, string selected, int cursor)
     {
         if (busy) return;

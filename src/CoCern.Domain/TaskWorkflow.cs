@@ -215,7 +215,7 @@ internal static class TaskWorkflow
     /// The <c>dependsOn</c> tasks whose workflow is not <c>completed</c>, including IDs no longer on the board. An archived task was
     /// completed, so it counts as done. A legacy shape lists none.
     /// </summary>
-    private static string[] UnfinishedDependencies(BoardState board, WorkflowRecord workflow) =>
+    internal static string[] UnfinishedDependencies(BoardState board, WorkflowRecord workflow) =>
         workflow.DependsOn.Where(id => (board.Task(id)?.Workflow is not { } dependency || dependency.State != "completed") && !board.IsArchived(id)).ToArray();
 
     /// <summary>Ready tasks that depend on <paramref name="completedTaskId"/> and now have every dependency completed.</summary>

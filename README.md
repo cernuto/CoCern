@@ -24,9 +24,11 @@ Give every chat the same picture of the work: what is ready, who has claimed it,
 | When you need to… | CoCern gives you… |
 | --- | --- |
 | Split work across several chats | A task board with priorities, dependencies and advisory claims. |
+| Trace blocked work and choose a worker | A [live task graph and assignment checks](docs/reference.md#task-graph-and-assignment-checks) with warnings when scope changes. |
+| Reuse a delivery plan | [Workflow templates](docs/reference.md#workflow-templates) that generate ordered MCP requests. |
 | Keep Claude and Codex in touch | Direct messages and task context across connected apps and PCs. |
 | Find work that needs attention | Waiting-on-you notices, grouped failures and suggestions for stalled tasks. |
-| Pick up an interrupted task | A recovery brief, a filterable timeline and a record of each checkout handoff. |
+| Pick up an interrupted task | A recovery brief, [historical snapshots](docs/reference.md#timeline-and-recovery), a filterable timeline and checkout handoffs. |
 | Reuse repository knowledge | Searchable sections from committed Markdown, text and OpenAPI files. |
 | Understand coordination overhead | Snapshot reports for tool calls, token estimates, blocked time and claim conflicts. |
 

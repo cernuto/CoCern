@@ -26,6 +26,10 @@ Before a bulk close or hub-wide stop, use `control_request` with `command: "prev
 
 ## Work within the assigned scope
 
+Use `task_get` section `graph` for board relationships, optionally with a task ID to trace its outstanding prerequisites. Section `stale` flags changes since pickup or assessment. Section `preflight` with the task ID compares candidate chats. Set `factKey` to a session ID to narrow the check. Unknown permissions, reachability or tool access still need verification. Section `replay` with a task ID and optional ISO timestamp in `factKey` reads a retained snapshot. Confirm live claims and state before acting.
+
+For reusable plans, `task_get` with `template: {}` lists names. Read `template: {name: "delivery"}` for an example. Save a versioned definition through `context_put` under `template/<name>`. Preview `template: {name, prefix, target, authorityRef, workers?}`, check the scope and submit each authorized `task_update` in order. Stop on conflict. A preview grants nothing.
+
 When drafting an assignment with an unclear target or acceptance method, an optional `task_get` with `draft: {goal, target, acceptance}` suggests at most one clarification. Omit the task ID for this preview. Put the answer in the assignment if it changes the work.
 
 Before assigning or handing off work, look up the candidate with `chat_directory(targetSessionId)`. Check the wake route's freshness and the timestamps of successful inbox, decision and event-wait calls. A past observation describes that chat's history. Missing evidence and unreported quota are unknown.

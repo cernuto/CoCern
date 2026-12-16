@@ -22,9 +22,17 @@ internal sealed class Aggregates(IGrainFactory grains, ITaskArchive? archive)
         // The board answers TaskArchived for an ID it still remembers, and NotFound once it forgot it; the archive table has both.
         if (reply.Code is not (TaskArchived or NotFound) || archive is null || Text(args, "taskId") is not { Length: > 0 } taskId) return reply;
         string? json;
-        try { json = await archive.ReadArchivedTaskAsync(Text(args, "repositoryId"), Text(args, "boardId", "default"), taskId, cancellationToken); }
+        string? history = null;
+        try
+        {
+            var repository = Text(args, "repositoryId");
+            var board = Text(args, "boardId", "default");
+            json = await archive.ReadArchivedTaskAsync(repository, board, taskId, cancellationToken);
+            if (json is not null && Text(args, "section") is "timeline" or "replay")
+                history = await archive.ReadTaskHistoryAsync(repository, board, taskId, cancellationToken);
+        }
         catch (Exception exception) when (IsStoreFault(exception)) { return Error(Unavailable); }
-        return json is null ? reply : ArchivedTasks.Read(args, json);
+        return json is null ? reply : ArchivedTasks.Read(args, json, history);
     }
 
     /// <summary>The registered resource a name (or an alias on <paramref name="machineId"/>, empty for none) stands for in the repository.</summary>

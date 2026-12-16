@@ -26,9 +26,10 @@ internal static class ToolSchemas
             RelayTools.SessionOpen => ["machineId", "label"],
             RelayTools.SessionBind => ["binding", "label", "machineId"],
             RelayTools.SessionLabelSet => ["label"],
-            RelayTools.TaskGet => ["boardId", "taskId", "section", "draft", "factKey", "nativeGoal", "sinceRevision", "snapshotRevision", "cursor", "limit", "openOnly", "includeDetails", "snapshotTag"],
+            RelayTools.TaskGet => ["boardId", "taskId", "section", "draft", "template", "factKey", "nativeGoal", "sinceRevision", "snapshotRevision", "cursor", "limit", "openOnly", "includeDetails", "snapshotTag"],
             RelayTools.WorkerList => ["includeStale", "cursor", "limit", "snapshotTag"],
-            RelayTools.TaskUpdate => ["taskId", "expectedVersion", "workflow", "handoff", "nativeGoal", "reviewFinding", "actionReports", "includeNextWork", "usage", "attention", "presentStanding"],
+            RelayTools.TaskUpdate => ["boardId", "taskId", "expectedVersion", "workflow", "handoff", "nativeGoal", "reviewFinding", "actionReports", "includeNextWork", "usage", "attention", "presentStanding"],
+            RelayTools.ContextPut or RelayTools.ContextGet => ["boardId"],
             RelayTools.TaskClaim => ["attention", "presentStanding"],
             RelayTools.ActionReport => ["outcome", "review", "attention", "presentStanding"],
             RelayTools.SendMessage => ["text", "recipientSessionId", "taskId", "replyTo", "ackMessageIds", "supersede", "wake"],
@@ -159,6 +160,8 @@ internal static class ToolSchemas
             properties["openOnly"] = new { type = "boolean", description = "Board list only." };
             properties["snapshotTag"] = new { type = "string", description = "Board-list continuation only." };
         }
+        if (tool.Name is RelayTools.TaskUpdate or RelayTools.ContextPut or RelayTools.ContextGet)
+            properties["boardId"] = new { type = "string" };
         if (tool.Name == RelayTools.GetStatus)
         {
             foreach (var field in ForwardingFields) properties[field] = new { type = "string" };
@@ -294,15 +297,16 @@ internal static class ToolSchemas
             case RelayTools.TaskGet:
                 Object("nativeGoal", "Optional current native goal observation {objective,observedAt} on section resume.");
                 Object("draft", "Optional read-only assignment preview {goal,target?,acceptance?}. Omit taskId, section and paging. Returns one suggested clarification or null.");
+                Object("template", "List {}, read {name} or preview task_update calls {name,prefix,target,authorityRef,workers?}. Save via context_put template/<name>.");
                 properties["taskId"] = new { type = "string", maxLength = RelayLimits.MaxIdentifierLength, description = "Omit for a bounded board list or delta." };
-                properties["section"] = new { type = "string", @enum = new[] { "brief", "resume", "outcomes", "reviewBrief", "reviewHistory", "reviewPacket", "facts", "messages", "reports", "actions", "attemptHistory", "workflow", "standing", "handoff", "evidence", "delegation", "conflicts", "why", "timeline", "checkpoint" }, description = "Start with brief, resume for goal comparison, reviewBrief for independent review. outcomes pages operator assessments. reviewHistory pages revisions and findings. evidence checks citations. delegation summarizes direct children. timeline pages activity. checkpoint reconstructs recovery context. Omit taskId for standing, conflicts (shared changed paths) and why (find tasks by revision or path)." };
+                properties["section"] = new { type = "string", @enum = new[] { "brief", "resume", "outcomes", "reviewBrief", "reviewHistory", "reviewPacket", "facts", "messages", "reports", "actions", "attemptHistory", "workflow", "standing", "handoff", "evidence", "delegation", "conflicts", "why", "timeline", "checkpoint", "graph", "preflight", "stale", "replay" }, description = "Start with brief, resume for goals, reviewBrief for independent review. graph traces dependencies, stale checks scope drift (both allow omitted taskId). preflight checks candidate chats. replay reads historical state. timeline lists events. checkpoint aids recovery. Omit taskId for standing, conflicts and why." };
                 Integer("sinceRevision", "Board delta checkpoint; omit taskId. Save snapshotRevision only after all pages.");
                 Integer("snapshotRevision", "Pinned revision from the first delta page; a concurrent change returns DeltaRestartRequired.");
                 properties["cursor"] = new { type = "integer", minimum = 0, description = "Continuation from a bounded list; keep the same sinceRevision and snapshotRevision." };
                 properties["openOnly"] = new { type = "boolean", description = "Board list only: omit safely completed tasks. Omit this field with taskId, section or sinceRevision, even when false." };
                 properties["includeDetails"] = new { type = "boolean", description = "Board list only: return full summaries. Omit this field with taskId, section or sinceRevision, even when false." };
                 properties["snapshotTag"] = new { type = "string", maxLength = 64, description = "Board-list continuation only; omit with taskId, section or sinceRevision. Restart on ListRestartRequired." };
-                Text("factKey", "Fact key for facts, packet ID for reviewPacket, full SHA, path or path:line for why, or optional timeline filter (work, claim, action, message, review, handoff)."); break;
+                Text("factKey", "Key for facts, packet ID for reviewPacket, SHA/path/path:line for why, filter for timeline, optional ISO timestamp for replay or session ID for preflight."); break;
             case RelayTools.TaskUpdate:
                 properties["parentTaskId"] = new { type = new[] { "string", "null" }, description = "Delegating task on this board; null clears the link." };
                 Object("patch", "Shared task facts; cannot overwrite coordination ownership/version internals.");

@@ -155,7 +155,7 @@ public sealed class BoardTask(JsonObject json)
         (ReportsKey, TaskReport.Shape), (MessagesKey, TaskMessage.Shape), (FactsKey, StateShape.Any), (CompletedAtKey, null), (UpdatedAtKey, null), (UpdatedByKey, null),
         (HumanSinceKey, null), (HoldSinceKey, null), (LastResumedAtKey, null), (ArchivedAtKey, null), ("goalAuthorityRef", null), ("parentTaskId", null),
         (LastReviewerSessionKey, null), ("handoff", StateShape.Any), (TaskJournal.Key, StateShape.Any),
-        ("completionVersion", null), ("completedBySessionId", null), ("outcomeHistory", StateShape.Object(("at", null), ("actor", null), ("workerSessionId", null), ("completionVersion", null),
+        ("pickup", StateShape.Any), ("completionVersion", null), ("completedBySessionId", null), ("outcomeHistory", StateShape.Object(("at", null), ("actor", null), ("workerSessionId", null), ("completionVersion", null), ("scopeStamp", null),
             ("version", null), ("outcome", null), ("correction", null), ("reason", null), ("completedAt", null))),
         (TaskGoalObservation.Key, StateShape.Object(("sessionId", null), ("claimGeneration", null), ("objective", null), ("observedAt", null))),
         (TaskReviewHistory.Packets, StateShape.Any), (TaskReviewHistory.Findings, StateShape.Any));

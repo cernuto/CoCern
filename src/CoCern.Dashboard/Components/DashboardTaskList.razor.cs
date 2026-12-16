@@ -208,6 +208,17 @@ public partial class DashboardTaskList : ComponentBase, IAsyncDisposable
                     else rows[row.TaskId] = row;
                 }
                 revision = page.Revision;
+                if (page.StandingRevision is { } standing)
+                {
+                    const string warning = "Standing changed since pickup";
+                    foreach (var row in rows.Values.Where(r => r.PickupStanding.HasValue).ToArray())
+                    {
+                        var stale = row.StaleReasons ?? [];
+                        if (stale.Contains(warning) != (row.PickupStanding != standing))
+                            rows[row.TaskId] = row with { StaleReasons = row.PickupStanding != standing
+                                ? [.. stale, warning] : stale.Where(s => s != warning).ToArray() };
+                    }
+                }
                 sampledAt = page.SampledAt ?? DateTimeOffset.UtcNow;
                 sampleAge.Restart();
                 await RecordBriefVisitAsync(token);

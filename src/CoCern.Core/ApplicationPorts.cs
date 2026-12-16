@@ -27,6 +27,10 @@ public sealed record SearchHit(string DocId, string Kind, string Status, DateTim
 /// <summary>Port implemented by storage: archived tasks, which left their board once finished. Reads only committed rows.</summary>
 public interface ITaskArchive
 {
+    /// <summary>Bounded transition and replay document, shared by live and archived tasks.</summary>
+    Task<string?> ReadTaskHistoryAsync(string repositoryId, string boardId, string taskId, CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
+
     /// <summary>The task's JSON as it was archived, or null when this board archived no task with that ID.</summary>
     Task<string?> ReadArchivedTaskAsync(string repositoryId, string boardId, string taskId, CancellationToken cancellationToken = default);
 

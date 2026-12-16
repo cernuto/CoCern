@@ -1,0 +1,66 @@
+@using Microsoft.AspNetCore.SignalR.Client
+@using System.Text.Json
+@implements IDisposable
+
+<section class="preflight" aria-label="Assignment preflight">
+    <button type="button" disabled="@busy" @onclick="() => CheckAssignmentAsync(0)">@(busy ? "Checking…" : results is null ? "Check assignment" : "Recheck assignment")</button>
+    @if (error is not null) { <p role="status">@error</p> }
+    @if (results is { } data)
+    {
+        <button type="button" @onclick="() => results = null">Close</button>
+        <p role="status">Checked @data.GetProperty("checkedAt").GetDateTimeOffset().ToLocalTime().ToString("T") · @data.GetProperty("advisory").GetString()</p>
+        @if (data.GetProperty("directoryTruncated").GetBoolean()) { <p>Partial chat directory. Some sessions may be missing.</p> }
+        @if (Join(data, "unfinished") is { Length: > 0 } deps) { <p>Waiting for @deps</p> }
+        @if (data.GetProperty("total").GetInt32() == 0) { <p>No chats returned for this repository.</p> }
+        @foreach (var chat in data.GetProperty("items").EnumerateArray())
+        {
+            var label = chat.GetProperty("label").GetString();
+            var id = chat.GetProperty("sessionId").GetString();
+            var state = chat.GetProperty("status").GetString();
+            <article>
+                <strong>@(string.IsNullOrEmpty(label) ? id : label)</strong>
+                <span>@chat.GetProperty("machineId").GetString()</span>
+                <strong class="@state">@(state switch { "owns" => "Already claimed", "blocked" => "Blocked", "candidate" => "Candidate", _ => "Needs confirmation" })</strong>
+                @if (!string.IsNullOrEmpty(label)) { <small>@id</small> }
+                @if (Join(chat, "reasons") is { Length: > 0 } reasons) { <div>@reasons</div> }
+                @if (Join(chat, "busy") is { Length: > 0 } locks) { <div>Busy · @locks</div> }
+                @if (Join(chat, "unregistered") is { Length: > 0 } missing) { <div>Unregistered · @missing</div> }
+                @if (Join(chat, "unknown") is { Length: > 0 } unknown) { <div>Unconfirmed · @unknown</div> }
+            </article>
+        }
+        @if (data.GetProperty("nextCursor") is { ValueKind: JsonValueKind.Number } next)
+        {
+            <button type="button" disabled="@busy" @onclick="() => CheckAssignmentAsync(next.GetInt32())">Next chats</button>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HubConnection Connection { get; set; } = null!;
+    [Parameter, EditorRequired] public string TaskId { get; set; } = "";
+    [Parameter] public long Version { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private JsonElement? results;
+    private bool busy;
+    private string? error;
+    private static string Join(JsonElement row, string field) =>
+        string.Join(", ", row.GetProperty(field).EnumerateArray().Select(v => v.GetString()));
+
+    private async Task CheckAssignmentAsync(int cursor)
+    {
+        busy = true;
+        error = null;
+        results = null;
+        try
+        {
+            var page = await Connection.InvokeAsync<JsonElement>("ReadPreflight", TaskId, cursor, lifetime.Token);
+            if (page.GetProperty("taskVersion").GetInt64() == Version) results = page;
+            else error = "Task changed. Recheck after the board refreshes.";
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception) { error = "Assignment check unavailable. Recheck when connected."; }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

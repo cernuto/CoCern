@@ -39,6 +39,9 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
 
     internal static DashboardBoardPage ProjectPage(RelayReply reply)
     {
+        static string[] Names(JsonElement item, string field) =>
+            item.TryGetProperty(field, out var values) && values.ValueKind == JsonValueKind.Array
+                ? values.EnumerateArray().Select(v => v.GetString()!).ToArray() : [];
         using var data = JsonDocument.Parse(reply.DataJson);
         var page = data.RootElement;
         var now = DateTimeOffset.UtcNow;
@@ -69,10 +72,14 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
                 Scalar(item, "reportedOutcome"), Scalar(item, "completedBySessionId"),
                 item.TryGetProperty("assessment", out var assessment) && assessment.ValueKind == JsonValueKind.Object
                     ? new(Scalar(assessment, "outcome")!, Scalar(assessment, "correction")!, Scalar(assessment, "reason")!,
-                        Scalar(assessment, "actor")!, Scalar(assessment, "at")!) : null, Scalar(item, "taskTarget"));
+                        Scalar(assessment, "actor")!, Scalar(assessment, "at")!) : null, Scalar(item, "taskTarget"),
+                Names(item, "dependsOn"), Names(item, "unfinished"), Names(item, "resources"), Names(item, "held"),
+                Names(item, "staleReasons"), GraphTruncated: item.TryGetProperty("graphTruncated", out var partial) && partial.GetBoolean(),
+                PickupStanding: item.TryGetProperty("pickupStanding", out var pickup) && pickup.ValueKind == JsonValueKind.Number ? pickup.GetInt64() : null);
         }).ToArray();
         return new(page.GetProperty("snapshotRevision").GetInt64(),
-            page.GetProperty("nextCursor") is { ValueKind: JsonValueKind.Number } next ? next.GetInt32() : null, rows, SampledAt: now);
+            page.GetProperty("nextCursor") is { ValueKind: JsonValueKind.Number } next ? next.GetInt32() : null, rows, SampledAt: now,
+            StandingRevision: page.TryGetProperty("standingRevision", out var standing) ? standing.GetInt64() : null);
     }
 
     private static string? Scalar(JsonElement value, string key) =>
@@ -135,8 +142,8 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
     public async Task<JsonElement> ReadTaskJournal(string taskId, string section, string? filter, int cursor, long? version)
     {
         var (repository, board, caller) = boards.AuthorizedScope(Context);
-        if (section is not ("timeline" or "checkpoint") || string.IsNullOrWhiteSpace(taskId) || cursor < 0 ||
-            filter is { Length: > 12 }) throw new HubException("Invalid task history request.");
+        if (section is not ("timeline" or "checkpoint" or "replay") || string.IsNullOrWhiteSpace(taskId) || cursor < 0 ||
+            filter is { Length: > 40 }) throw new HubException("Invalid task history request.");
         var args = JsonSerializer.SerializeToElement(new { repositoryId = repository, boardId = board, taskId, section,
             factKey = filter ?? "", cursor, limit = 6 });
         var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet, args, Context.ConnectionAborted);
@@ -144,6 +151,46 @@ internal sealed class DashboardBoardHub(DashboardBoardNotifier boards, IRelayApp
         if (!reply.Ok || version.HasValue && version != reply.Version) throw new HubException("Task changed or unavailable.");
         using var json = JsonDocument.Parse(reply.DataJson);
         return JsonSerializer.SerializeToElement(new { version = reply.Version, data = json.RootElement });
+    }
+
+    public async Task<JsonElement> ReadWorkflowTemplate(JsonElement template, int? cursor)
+    {
+        var (repository, board, caller) = boards.AuthorizedScope(Context);
+        if (template.ValueKind != JsonValueKind.Object || cursor < 0) throw new HubException("Invalid template query.");
+        var request = new Dictionary<string, object> { ["repositoryId"] = repository, ["boardId"] = board, ["template"] = template };
+        if (cursor.HasValue) request["cursor"] = cursor.Value;
+        var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet,
+            JsonSerializer.SerializeToElement(request), Context.ConnectionAborted);
+        boards.AuthorizedScope(Context);
+        using var doc = JsonDocument.Parse(reply.DataJson);
+        if (!reply.Ok)
+        {
+            var reason = doc.RootElement.TryGetProperty("field", out var field) && field.GetString() == "template"
+                && doc.RootElement.TryGetProperty("reason", out var detail) ? detail.GetString() : null;
+            throw new HubException(reason ?? "Template unavailable. Refresh the list and check the input size.");
+        }
+        // Only project template fields. Application replies can also carry unrelated hints.
+        var data = doc.RootElement;
+        return JsonSerializer.SerializeToElement(data.EnumerateObject()
+            .Where(p => p.Name is "name" or "version" or "definition" or "requests" or "names" or "nextCursor")
+            .ToDictionary(p => p.Name, p => p.Value));
+    }
+
+    public async Task<JsonElement> ReadPreflight(string taskId, int cursor)
+    {
+        var (repository, board, caller) = boards.AuthorizedScope(Context);
+        if (string.IsNullOrWhiteSpace(taskId) || cursor < 0) throw new HubException("Invalid task.");
+        var args = JsonSerializer.SerializeToElement(new { repositoryId = repository, boardId = board, taskId, section = "preflight", cursor });
+        var reply = await application.ExecuteAsync(caller, RelayTools.TaskGet, args, Context.ConnectionAborted);
+        boards.AuthorizedScope(Context);
+        if (!reply.Ok) throw new HubException("Assignment check unavailable.");
+        using var doc = JsonDocument.Parse(reply.DataJson);
+        var data = doc.RootElement;
+        if (!data.TryGetProperty("items", out _) || !data.TryGetProperty("taskVersion", out _))
+            throw new HubException("Incomplete assignment check.");
+        return JsonSerializer.SerializeToElement(data.EnumerateObject()
+            .Where(p => p.Name is "taskVersion" or "checkedAt" or "advisory" or "items" or "total" or "unfinished" or "directoryTruncated" or "nextCursor")
+            .ToDictionary(p => p.Name, p => p.Value));
     }
 
     public async Task<JsonElement> ReadTaskInsights(string section, string key, int cursor)

@@ -173,10 +173,10 @@ internal static class TaskArchiving
 /// <summary>Reads of archived tasks, which the hub loads from storage: the same views <c>task_get</c> gives, marked <c>archived: true</c>.</summary>
 public static class ArchivedTasks
 {
-    public static RelayReply Read(JsonObject args, string json)
+    public static RelayReply Read(JsonObject args, string json, string? history = null)
     {
         if (JsonNode.Parse(json) is not JsonObject task) return Replies.Error(RelayErrorCodes.NotFound);
-        var reply = TaskBoardAggregate.ReadArchived(args, task);
+        var reply = TaskBoardAggregate.ReadArchived(args, task, history);
         if (!reply.Ok || JsonNode.Parse(reply.DataJson) is not JsonObject data) return reply;
         data["archived"] = true;
         return Replies.BoundWire(reply with { DataJson = data.ToJsonString() }, RelayLimits.AggregateReplyBytes);

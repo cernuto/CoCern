@@ -1,7 +1,13 @@
 <h2>@Repository / @Board</h2>
+@if (!BriefOnly && notice is null && rows.Count > 0)
+{
+    <TaskGraphView Tasks="rows.Values" Owner="ClaimLabel" OpenTask="OpenGraphTask" RequestedTask="@RequestedTask"
+                   Now="@(sampledAt + sampleAge.Elapsed)" />
+}
 @if (notice is null && connection is { } insightsConnection)
 {
     <TaskInsightsView @key="(insightsConnection, Repository, Board)" Connection="insightsConnection" Link="TaskLink" Tasks="rows.Values" />
+    <WorkflowTemplateView @key="(insightsConnection, Repository, Board, BriefOnly)" Connection="insightsConnection" Board="@Board" />
 }
 @if (!BriefOnly && notice is null && connection is { } reviewConnection)
 {
@@ -62,6 +68,10 @@ else
                     </th>
                     <td>
                         <div>@(row.Milestone ?? row.Blocker ?? "No report yet")</div>
+                        @if (row.StaleReasons is { Length: > 0 } warnings)
+                        {
+                            <strong>Recheck · @string.Join(" · ", warnings)</strong>
+                        }
                         @if (row.UpdatedAt is { } at) { <small>@at.ToLocalTime().ToString("g") · @SessionLabel(row.UpdatedBy)</small> }
                     </td>
                     <td>
@@ -86,7 +96,7 @@ else
                 @if (expandedTask == row.TaskId)
                 {
                     <tr><td colspan="4">
-                        <p>Owner: @ClaimLabel(row) · Version @row.Version</p>
+                        <p @ref="openedTaskDetails" tabindex="-1">Owner: @ClaimLabel(row) · Version @row.Version</p>
                         @if (row.Blocker is { Length: > 0 } blocker) { <p>@blocker</p> }
                         @if (row.ProviderRejected)
                         {
@@ -122,6 +132,7 @@ else
                             {
                                 <TaskInsightsView @key="(hub, row.TaskId, row.Version, true)" Connection="hub" Parent="@row.TaskId" Link="TaskLink" />
                             }
+                            <AssignmentPreflightView @key="(row.TaskId, row.Version, hub, true)" TaskId="@row.TaskId" Version="row.Version" Connection="hub" />
                             <TaskJournalView @key="(row.TaskId, row.Version, hub)" TaskId="@row.TaskId" Connection="hub" />
                             <DashboardTaskReports @key="(hub, row.TaskId, row.Version)" Row="row" Connection="hub" ReviewerLabel="@SessionLabel(row.Review?.Reviewer)" />
                         }
@@ -130,4 +141,23 @@ else
             }
         </tbody>
     </table>
+}
+
+@code {
+    private ElementReference openedTaskDetails;
+    private bool focusTaskDetails;
+
+    private void OpenGraphTask(string taskId)
+    {
+        expandedTask = taskId;
+        focusTaskDetails = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusTaskDetails) return;
+        focusTaskDetails = false;
+        if (notice is null && expandedTask is { } id && rows.ContainsKey(id))
+            await openedTaskDetails.FocusAsync();
+    }
 }

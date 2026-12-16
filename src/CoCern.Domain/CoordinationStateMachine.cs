@@ -22,7 +22,7 @@ public static class CoordinationStateMachine
     /// <param name="ordersEnabled">Whether the hub runs standing orders; the grain passes its setting, so the domain stays free of configuration.</param>
     /// <param name="archiveAfterDays">Days after completion before a finished task is archived (<c>Relay:Board:ArchiveAfterDays</c>); 0 archives only when a board fills.</param>
     public static RelayReply Apply(StateEnvelope<CoordinationDocument> envelope, string kind, string key, RelayCaller caller, string operation, JsonObject arguments, DateTimeOffset now, bool ordersEnabled = false,
-        int archiveAfterDays = RelayLimits.DefaultArchiveAfterDays, int attentionHoldMinutes = 0)
+        int archiveAfterDays = RelayLimits.DefaultArchiveAfterDays, int attentionHoldMinutes = 0, string? taskHistory = null)
     {
         if (ByteSize(arguments) > RelayLimits.MaxPayloadBytes) return Error(PayloadTooLarge);
         var repository = Text(arguments, "repositoryId");
@@ -96,18 +96,27 @@ public static class CoordinationStateMachine
             }
         }
         RelayReply result;
+        TaskHistoryWrite[] history = [];
         try
         {
             result = kind switch
             {
                 AggregateKinds.Control => ControlAggregate.Handle(context),
                 AggregateKinds.Session => SessionAggregate.Handle(context),
-                AggregateKinds.Board => TaskBoardAggregate.Handle(context),
+                AggregateKinds.Board => TaskBoardAggregate.Handle(context, taskHistory ?? TaskJournal.Pending(envelope.PendingHistory(), arguments)),
                 AggregateKinds.SessionContext => SessionContextAggregate.Handle(context),
                 AggregateKinds.Lock => LockAggregate.Handle(context),
                 AggregateKinds.Anomaly => AnomalyMonitor.Handle(context),
                 _ => Error(UnknownAggregate)
             };
+            // Detach the journal from the candidate before enforcing task limits. Failed calls never queue a write.
+            if (result.Ok && kind == AggregateKinds.Board && IsMutation(operation))
+            {
+                var changed = new State.BoardState(state);
+                if (changed.TaskRevision != priorBoardRevision)
+                    history = changed.Tasks.Where(t => t.ChangeRevision > priorBoardRevision)
+                        .Select(t => TaskJournal.Capture(repository, t, now)).ToArray();
+            }
         }
         catch (ArgumentException exception) { return Error(InvalidArguments, new { error = exception.Message }); }
         catch (InvalidOperationException) { return Error(InvalidArguments); }
@@ -116,8 +125,8 @@ public static class CoordinationStateMachine
 
         if (kind == AggregateKinds.Board)
         {
-            if (TaskBoardAggregate.ExceedsTaskCapacity(state)) return Error(TaskCapacityExceeded);
             var board = new State.BoardState(state);
+            if (TaskBoardAggregate.ExceedsTaskCapacity(state)) return Error(TaskCapacityExceeded);
             if (board.TaskRevision != priorBoardRevision)
                 context.Hint = new CoordinationHint.Board(repository, AggregateKinds.BoardOf(key) ?? AggregateKinds.DefaultBoard, board.TaskRevision);
             result = TaskBoardAggregate.FitTaskRead(state, operation, arguments, result);
@@ -153,6 +162,7 @@ public static class CoordinationStateMachine
             SessionAttention.ScheduleDeadline(envelope, new State.SessionState(state), now, attentionHoldMinutes);
         // Tasks this operation archived leave the board in this commit; storage writes them to the archive in the same transaction.
         envelope.QueueArchive(context.Archived);
+        envelope.QueueHistory(history);
         return result;
     }
 

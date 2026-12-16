@@ -1,5 +1,8 @@
 .task-journal { margin-block: .75rem; overflow-wrap: anywhere; }
 .journal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.journal-actions label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-width: 0; }
+.journal-actions input { max-width: 100%; }
+.task-journal li button { margin-inline-end: .5rem; }
 .task-journal dl { display: grid; grid-template-columns: minmax(6rem, 26%) 1fr; gap: .25rem .75rem; }
 .task-journal dd { margin: 0; }
 .task-journal ol { margin: 1rem; padding: 0; list-style: none; }

@@ -1,0 +1,153 @@
+@using Microsoft.AspNetCore.SignalR
+@using Microsoft.AspNetCore.SignalR.Client
+@using System.Text.Json
+
+<section class="workflow-templates" aria-label="Workflow templates">
+    <button type="button" @onclick="ToggleTemplates" aria-expanded="@(open ? "true" : "false")" disabled="@busy">
+        @(open ? "Hide workflow templates" : "Workflow templates")
+    </button>
+    @if (open)
+    {
+        <p>Load a saved workflow or adapt the delivery example. Previewing creates no tasks and grants no permissions.</p>
+        <fieldset disabled="@busy">
+            <div class="catalog">
+                <label>Board templates
+                    <select @bind="selection">
+                        @foreach (var item in names) { <option value="@item">@item</option> }
+                    </select>
+                </label>
+                <button type="button" @onclick="LoadTemplateAsync" disabled="@(names.Length == 0)">Load definition</button>
+                <button type="button" @onclick="() => ListAsync(0)">Refresh list</button>
+                @if (next is int cursor) { <button type="button" @onclick="() => ListAsync(cursor)">Next page</button> }
+            </div>
+            @if (loaded is not null)
+            {
+                <p class="muted">@(version == 0 ? "Built-in example" : $"{loaded} · version {version}"). Loading another definition replaces these edits.</p>
+                <label>Template name
+                    <input @bind="name" @bind:event="oninput" @bind:after="ResetOutput" maxlength="64" />
+                </label>
+                <details>
+                    <summary>Edit, import or export the definition</summary>
+                    <p>Copy only this JSON to another board. Steps can depend on earlier IDs. Check all instructions and resources before use.</p>
+                    <label>Definition JSON
+                        <textarea rows="10" @bind="definition" @bind:event="oninput" @bind:after="ResetOutput" spellcheck="false"></textarea>
+                    </label>
+                    <button type="button" @onclick="PrepareSaveAsync" disabled="@(name == "delivery")">Prepare context_put</button>
+                    <small>Choose a new name to save a copy. The name delivery is reserved.</small>
+                </details>
+                <div class="inputs">
+                    <label>Task ID prefix<input @bind="prefix" @bind:event="oninput" @bind:after="ResetOutput" maxlength="64" placeholder="release-42" /></label>
+                    <label>Target<input @bind="target" @bind:event="oninput" @bind:after="ResetOutput" placeholder="Repository, branch or workspace" /></label>
+                    <label>Existing authority reference<input @bind="authority" @bind:event="oninput" @bind:after="ResetOutput" /></label>
+                    <label>Worker map (optional JSON)<input @bind="workers" @bind:event="oninput" @bind:after="ResetOutput" placeholder='{"review":"session-id"}' /></label>
+                </div>
+                <button type="button" @onclick="PreviewTemplateAsync">Preview tasks</button>
+            }
+        </fieldset>
+        @if (busy || error is not null) { <p role="status">@(busy ? "Checking workflow…" : error)</p> }
+        @if (requests is { } items)
+        {
+            <ol>
+                @foreach (var item in items.EnumerateArray())
+                {
+                    var flow = item.GetProperty("workflow");
+                    var dependencies = flow.GetProperty("dependsOn");
+                    <li>
+                        <strong>@item.GetProperty("taskId").GetString()</strong> · @flow.GetProperty("packet").GetProperty("goal").GetString()
+                        @if (flow.TryGetProperty("targetSessionId", out var session)) { <span> · @session.GetString()</span> }
+                        @if (dependencies.GetArrayLength() > 0) { <small>After @string.Join(", ", dependencies.EnumerateArray().Select(d => d.GetString()))</small> }
+                    </li>
+                }
+            </ol>
+        }
+        @if (output is not null)
+        {
+            <p>@(requests is null ? "To save, pass this object to context_put." : "Check permissions and worker availability, then pass each object to task_update in order. Stop on a conflict.") Use MCP in this repository.</p>
+            <label>MCP arguments<textarea rows="8" readonly value="@output" spellcheck="false"></textarea></label>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public HubConnection Connection { get; set; } = null!;
+    [Parameter, EditorRequired] public string Board { get; set; } = "";
+
+    private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true };
+    private string[] names = [];
+    private string selection = "", name = "", definition = "", prefix = "", target = "", authority = "", workers = "";
+    private string? loaded, error, output;
+    private bool open, busy;
+    private long version;
+    private int? next;
+    private JsonElement? requests;
+
+    private async Task ToggleTemplates()
+    {
+        open = !open;
+        if (open && loaded is null)
+        {
+            await ListAsync(0);
+            if (error is null && names.Length > 0) await LoadTemplateAsync();
+        }
+    }
+
+    private Task ListAsync(int cursor) => QueryAsync(new { }, cursor, page =>
+    {
+        names = page.GetProperty("names").EnumerateArray().Select(n => n.GetString()!).ToArray();
+        selection = names.FirstOrDefault() ?? "";
+        next = page.TryGetProperty("nextCursor", out var more) && more.ValueKind == JsonValueKind.Number ? more.GetInt32() : null;
+    });
+
+    private Task LoadTemplateAsync() => QueryAsync(new { name = selection }, null, page =>
+    {
+        name = loaded = page.GetProperty("name").GetString()!;
+        version = page.GetProperty("version").GetInt64();
+        definition = JsonSerializer.Serialize(page.GetProperty("definition"), Pretty);
+        workers = "";
+    });
+
+    private Task PrepareSaveAsync() => CheckDefinitionAsync(false);
+    private Task PreviewTemplateAsync() => CheckDefinitionAsync(true);
+
+    private async Task CheckDefinitionAsync(bool preview)
+    {
+        ResetOutput();
+        try
+        {
+            var content = JsonSerializer.Deserialize<JsonElement>(definition);
+            if (!preview)
+            {
+                await QueryAsync(new { name, definition = content }, null, page =>
+                    output = JsonSerializer.Serialize(new { boardId = Board, contextId = "template/" + name,
+                        expectedVersion = loaded == name ? version : 0, content = page.GetProperty("definition") }, Pretty));
+                return;
+            }
+            var map = JsonSerializer.Deserialize<JsonElement>(string.IsNullOrWhiteSpace(workers) ? "{}" : workers);
+            await QueryAsync(new { name, definition = content, prefix, target, authorityRef = authority, workers = map }, null, page =>
+            {
+                requests = page.GetProperty("requests");
+                output = JsonSerializer.Serialize(requests, Pretty);
+            });
+        }
+        catch (JsonException) { error = "Check the JSON in the definition and worker map."; }
+    }
+
+    private async Task QueryAsync(object options, int? cursor, Action<JsonElement> apply)
+    {
+        ResetOutput();
+        busy = true;
+        try
+        {
+            apply(await Connection.InvokeAsync<JsonElement>("ReadWorkflowTemplate", options, cursor));
+        }
+        catch (HubException ex) { error = ex.Message; }
+        catch (Exception) { error = "Could not read templates. Reopen the board and try again."; }
+        finally { busy = false; }
+    }
+
+    private void ResetOutput()
+    {
+        requests = null;
+        error = output = null;
+    }
+}

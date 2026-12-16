@@ -235,7 +235,8 @@ public sealed partial class SqliteStore : IDueWorkSource, IDisposable, IAsyncDis
     /// marks a session's record as closed (see <see cref="AddClosedColumn"/>).
     /// </summary>
     internal async Task<string> CommitAsync(string stateName, GrainId grainId, string? expectedEtag, string? payload, IReadOnlyList<DueWorkItem> dueWork, CancellationToken cancellationToken, IHasSearchDocuments? search = null,
-        IReadOnlyList<ArchivedTask>? archived = null, bool closed = false, SessionContextCatalogProjection? sessionContext = null)
+        IReadOnlyList<ArchivedTask>? archived = null, bool closed = false, SessionContextCatalogProjection? sessionContext = null,
+        IReadOnlyList<TaskHistoryWrite>? history = null)
     {
         await _gate.WaitAsync(cancellationToken);
         try
@@ -284,6 +285,7 @@ public sealed partial class SqliteStore : IDueWorkSource, IDisposable, IAsyncDis
             // Tasks leaving the board in this commit: their archive rows commit or roll back with it. Their search rows are marked
             // archived first, so the index update below keeps them although the board no longer holds the tasks.
             if (archived is { Count: > 0 }) WriteArchive(transaction, stateName, grainId, archived);
+            if (history is { Count: > 0 }) WriteTaskHistory(transaction, grainId, history);
             var indexedSource = WriteSearch(transaction, stateName, grainId, expectedEtag, payload, search);
             WriteSessionContextCatalog(transaction, sessionContext ?? (stateName == AggregateKinds.SessionContext && payload is null ? ClearedSessionContext(previousPayload) : null));
             ArchiveFault?.Invoke();

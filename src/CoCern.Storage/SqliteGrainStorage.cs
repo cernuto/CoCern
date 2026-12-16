@@ -35,7 +35,7 @@ public sealed class SqliteGrainStorage(SqliteStore store) : IGrainStorage
         string etag;
         var context = stateName == AggregateKinds.SessionContext && grainState.State is StateEnvelope<CoordinationDocument> retained
             ? SessionContextReadModels.Catalog(retained.Value.Json) : null;
-        try { etag = await store.CommitAsync(stateName, grainId, grainState.ETag, payload, due, cancellationToken, search, archive?.PendingArchive() ?? [], closed, context); }
+        try { etag = await store.CommitAsync(stateName, grainId, grainState.ETag, payload, due, cancellationToken, search, archive?.PendingArchive() ?? [], closed, context, archive?.PendingHistory()); }
         finally { search?.ReleaseSearchState(); }
         // Written in that commit's transaction; a failed commit keeps them, and the grain discards the whole candidate state.
         archive?.ArchiveWritten();

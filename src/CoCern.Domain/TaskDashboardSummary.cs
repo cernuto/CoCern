@@ -50,7 +50,8 @@ internal static class TaskDashboardSummary
         var workflow = task.Workflow;
         var latestAssessment = (task.Json["outcomeHistory"] as JsonArray)?.LastOrDefault();
         if (workflow?.State != "completed" || !JsonNode.DeepEquals(latestAssessment?["completionVersion"], task.Json["completionVersion"])
-            || !JsonNode.DeepEquals(latestAssessment?["completedAt"], task.Json[BoardTask.CompletedAtKey]))
+            || !JsonNode.DeepEquals(latestAssessment?["completedAt"], task.Json[BoardTask.CompletedAtKey])
+            || latestAssessment is not null && TaskGraph.AssessmentChanged(task, latestAssessment))
             latestAssessment = null;
         var blockers = workflow?.BlockerList?.OfType<JsonObject>();
         var decisions = blockers?.Where(b => String(b[WorkflowBlocker.KindKey]) == BlockerKinds.HumanDecision)

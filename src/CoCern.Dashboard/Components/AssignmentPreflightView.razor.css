@@ -1,0 +1,6 @@
+.preflight { margin-block: 1rem; overflow-wrap: anywhere; }
+article { padding: .6rem 0; border-top: 1px solid var(--border); }
+article > strong, article > span { margin-inline-end: .6rem; }
+article > small { display: block; color: var(--muted-foreground); }
+.blocked { color: light-dark(#993710,#ffb18c); }
+.candidate, .owns { color: light-dark(#096354,#79dac2); }

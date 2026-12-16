@@ -94,6 +94,7 @@ public sealed record ArchivedTask(string RepositoryId, string TaskId, DateTimeOf
 public interface IHasTaskArchive
 {
     IReadOnlyList<ArchivedTask> PendingArchive();
+    IReadOnlyList<TaskHistoryWrite> PendingHistory();
     /// <summary>Called once the commit that wrote them succeeded.</summary>
     void ArchiveWritten();
 }
@@ -104,7 +105,10 @@ public sealed class StateEnvelope<T> : IHasDueWork, IHasSearchDocuments, IHasTas
     // A private field, so no serializer persists it: it lives only from the state machine to the commit that writes it.
     private List<ArchivedTask> pendingArchive = [];
     public IReadOnlyList<ArchivedTask> PendingArchive() => pendingArchive;
-    public void ArchiveWritten() => pendingArchive = [];
+    private List<TaskHistoryWrite> pendingHistory = [];
+    public IReadOnlyList<TaskHistoryWrite> PendingHistory() => pendingHistory;
+    internal void QueueHistory(IEnumerable<TaskHistoryWrite> writes) => pendingHistory.AddRange(writes);
+    public void ArchiveWritten() { pendingArchive = []; pendingHistory = []; }
     internal void QueueArchive(IEnumerable<ArchivedTask> tasks) => pendingArchive.AddRange(tasks);
 
     public int SchemaVersion { get; set; } = 1;

@@ -16,12 +16,12 @@ namespace CoCern.Domain;
 internal static class TaskBoardAggregate
 {
     private const int MaxConversation = 256;
-    private const int MaxSharedBytes = 16_384;
+    private const int MaxSharedBytes = RelayLimits.MaxSharedNoteBytes;
     private const int MaxContextEntryBytes = 24_576;
     /// <summary>The paged list sections <c>task_get</c> reads by name; each is the task's own key.</summary>
     private static readonly string[] ListSections = [BoardTask.MessagesKey, BoardTask.ReportsKey, BoardTask.AttemptHistoryKey];
 
-    public static RelayReply Handle(AggregateContext context)
+    public static RelayReply Handle(AggregateContext context, string? history)
     {
         var board = new BoardState(context.State);
         var tasks = board.TaskMap;
@@ -37,7 +37,7 @@ internal static class TaskBoardAggregate
         var mutation = CoordinationStateMachine.IsMutation(context.Operation) && taskId.Length > 0;
         var before = mutation ? tasks[taskId]?.ToJsonString() : null;
         var wasCompleted = mutation && board.Task(taskId)?.Workflow?.State == "completed";
-        var result = Dispatch(context, board, taskId);
+        var result = Dispatch(context, board, taskId, history);
         if (!result.Ok) return result;
         if (mutation && board.Task(taskId) is { } changedTask && before != changedTask.Json.ToJsonString())
         {
@@ -54,10 +54,12 @@ internal static class TaskBoardAggregate
         return result with { DataJson = data.ToJsonString() };
     }
 
-    private static RelayReply Dispatch(AggregateContext context, BoardState board, string taskId)
+    private static RelayReply Dispatch(AggregateContext context, BoardState board, string taskId, string? history)
     {
         switch (context.Operation)
         {
+            case RelayTools.TaskGet when context.Args.ContainsKey("template"):
+                return WorkflowTemplates.Read(board, context.Args);
             case RelayTools.TaskGet when context.Args.ContainsKey("draft"):
                 if (taskId.Length != 0 || context.Args["draft"] is not JsonObject draft ||
                     context.Args.ContainsKey("section") || context.Args.ContainsKey("sinceRevision") ||
@@ -75,9 +77,11 @@ internal static class TaskBoardAggregate
             case RelayTools.RecordDecision: return StandingPreferences.RecordDecision(context);
             case Operations.StandingProposeHub: return StandingPreferences.ProposeFromHub(context);
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "standing": return StandingPreferences.View(context.State, context.Now);
+            case RelayTools.TaskGet when Text(context.Args, "section") is "graph" or "stale" or "preflight":
+                return TaskGraph.Read(board, taskId, context);
             case RelayTools.TaskGet when Text(context.Args, "section") is "why" or "delegation" or "conflicts":
                 return TaskInsights.Read(board, taskId, context.Args);
-            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "evidence" or "timeline" or "checkpoint" or "outcomes": return Error(InvalidArguments, new { required = "taskId" });
+            case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "evidence" or "timeline" or "replay" or "checkpoint" or "outcomes": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") == "resume": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0 && Text(context.Args, "section") is "brief" or "reviewBrief" or "reviewHistory" or "reviewPacket" or "handoff": return Error(InvalidArguments, new { required = "taskId" });
             case RelayTools.TaskGet when taskId.Length == 0: return context.Args.ContainsKey("sinceRevision") ? DeltaPage(board, context.Args) : ListTasks(board, context);
@@ -113,7 +117,7 @@ internal static class TaskBoardAggregate
         return context.Operation switch
         {
             RelayTools.TaskGet when Text(context.Args, "section") == "resume" => TaskGoalObservation.Read(context, task),
-            RelayTools.TaskGet => ReadTask(context.Args, task),
+            RelayTools.TaskGet => ReadTask(context.Args, task, history),
             RelayTools.ClaimRenew or RelayTools.ClaimRelease => RenewOrRelease(context, task),
             RelayTools.TaskClaim => Claim(context, task),
             RelayTools.ActionBegin => TaskActions.Begin(context, task),
@@ -176,9 +180,10 @@ internal static class TaskBoardAggregate
         var items = all.Skip((int)offset).Take(args.ContainsKey("partOffset") ? 1 : limit)
             .Select(x => (JsonNode)(x.Archived
                 ? new JsonObject { ["taskId"] = x.Key, ["archived"] = true, ["changeRevision"] = x.Revision }
-                : Flag(args, "dashboardRows") ? TaskDashboardSummary.Row(board, new BoardTask(tasks[x.Key]!.AsObject()))
+                : Flag(args, "dashboardRows") ? TaskGraph.DashboardRow(board, new BoardTask(tasks[x.Key]!.AsObject()))
                 : Summary(new BoardTask(tasks[x.Key]!.AsObject())))).ToList();
-        RelayReply Reply() => Ok(new { items, snapshotRevision = current, nextCursor = offset + items.Count < all.Length ? (long?)(offset + items.Count) : null, truncated = offset + items.Count < all.Length, total = all.Length });
+        RelayReply Reply() => Ok(new { items, snapshotRevision = current, standingRevision = board.Standing?.Revision ?? 0,
+            nextCursor = offset + items.Count < all.Length ? (long?)(offset + items.Count) : null, truncated = offset + items.Count < all.Length, total = all.Length });
         while (items.Count > 1 && !FitsWire(Reply(), RelayLimits.AggregateReplyBytes)) items.RemoveAt(items.Count - 1);
         // A summary too large for any page comes back in pieces (partOffset), and the cursor still moves past it.
         if (items.Count == 1 && (args.ContainsKey("partOffset") || !FitsWire(Reply(), RelayLimits.AggregateReplyBytes)))
@@ -205,6 +210,7 @@ internal static class TaskBoardAggregate
         var version = notes[id] is JsonObject previous ? new ContextNote(previous).Version : 0;
         if (ByteSize(args["content"]) > MaxSharedBytes) return Error(PayloadTooLarge);
         if (!ExpectedVersionMatches(args, version)) return VersionConflict(version);
+        if (WorkflowTemplates.CheckSave(id, args["content"]) is { } invalid) return invalid;
         if (notes.Count >= RelayLimits.MaxRecords && !notes.ContainsKey(id)) return Error(CapacityExceeded);
         var entry = ContextNote.Create(id, version + 1, args["content"]?.DeepClone(), args["provenance"]?.DeepClone(), context.Caller.PrincipalId, context.Now).Json;
         if (ByteSize(entry) > MaxContextEntryBytes) return Error(PayloadTooLarge);
@@ -215,21 +221,22 @@ internal static class TaskBoardAggregate
     }
 
     /// <summary>An archived task's read, from the JSON storage kept: the same sections and fallbacks as a live task.</summary>
-    internal static RelayReply ReadArchived(JsonObject args, JsonObject archived)
+    internal static RelayReply ReadArchived(JsonObject args, JsonObject archived, string? history)
     {
         var task = new BoardTask(archived);
-        var reply = ReadTask(args, task);
+        var reply = ReadTask(args, task, history);
         return reply.Ok && Text(args, "section").Length == 0 && !FitsWire(reply, RelayLimits.AggregateReplyBytes) ? Ok(Summary(task), reply.Version) : reply;
     }
 
-    private static RelayReply ReadTask(JsonObject args, BoardTask task)
+    private static RelayReply ReadTask(JsonObject args, BoardTask task, string? history)
     {
         var version = task.Version;
         var section = Text(args, "section");
         if (section == "resume") return Ok(new { taskId = task.TaskId, archived = true, boardGoal = task.Workflow?.Packet?.Goal, status = "unknown", reason = "archived task has no active claim" }, version);
         if (section == "brief") return Brief(args, task);
         if (section == "handoff") return TaskHandoff.Read(task);
-        if (section == "timeline") return TaskJournal.Timeline(task, args);
+        if (section == "timeline") return TaskJournal.Timeline(task, args, history);
+        if (section == "replay") return TaskJournal.Replay(task, args, history);
         if (section == "checkpoint") return TaskJournal.Checkpoint(task);
         if (section == "reviewHistory") return Page(TaskReviewHistory.History(task), args) with { Version = version };
         if (section == "outcomes") return Page((task.Json["outcomeHistory"] as JsonArray)?.OfType<JsonObject>().Reverse() ?? [], args) with { Version = version };
@@ -521,6 +528,7 @@ internal static class TaskBoardAggregate
             task.Owner = Required(args, "sessionId"); task.ClaimGeneration += 1; task.ClaimRequestId = Text(args, "requestId");
             task.LeaseUntil = context.Now.AddSeconds(Leases.Seconds(args)); task.Version = ++version;
             task.ResourceIds = args["resourceIds"]?.DeepClone() ?? new JsonArray();
+            TaskGraph.RecordPickup(board, task);
             AttentionSources.OnClaim(context, task.Json);
         }
         return Ok(new { taskId = Text(args, "taskId"), newlyAcquired = !owned, claimGeneration = task.ClaimGeneration, leaseUntil = task.LeaseUntilText, resourceIds = task.ResourceIds }, version);
@@ -717,6 +725,7 @@ internal static class TaskBoardAggregate
             ["workerSessionId"] = task.Json["completedBySessionId"]?.DeepClone(),
             ["completedAt"] = task.Json[BoardTask.CompletedAtKey]?.DeepClone(),
             ["completionVersion"] = task.Json["completionVersion"]?.DeepClone(),
+            ["scopeStamp"] = TaskGraph.ScopeStamp(task),
             ["outcome"] = outcome, ["correction"] = correction, ["reason"] = reason
         });
         return Ok(new { taskId = task.TaskId }, task.Version);

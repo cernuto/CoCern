@@ -114,6 +114,8 @@ internal sealed class ToolRouter(Aggregates aggregates, ClaimComposer claims, Se
             _ when tool is RelayTools.HubDiagnose or RelayTools.AddPc or RelayTools.ConnectApp || OperatorTools.Contains(tool) =>
                 !caller.IsAdministrator ? Task.FromResult(Error(AdministratorRequired)) : admin.RunAsync(caller, tool, args, cancellationToken),
             RelayTools.WorkerList or RelayTools.ControlRequest => aggregates.Control(caller, tool, args),
+            RelayTools.TaskGet when Text(args, "section") == "preflight" =>
+                new AssignmentPreflight(aggregates, claims, messages).ReadAsync(call, cancellationToken),
             RelayTools.TaskGet => aggregates.ReadTaskAsync(caller, args, cancellationToken),
             _ => aggregates.Board(caller, tool, args)
         };

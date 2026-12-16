@@ -1,0 +1,278 @@
+<section class="task-graph" aria-label="Live task graph">
+    <button type="button" class="toggle" aria-expanded="@(visible ? "true" : "false")" @onclick="ToggleGraph">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M6 11H11V5H16M11 11V17H16" />
+            <circle cx="4" cy="11" r="2.5" /><circle cx="18" cy="5" r="2.5" /><circle cx="18" cy="17" r="2.5" />
+        </svg>
+        Task graph
+        <span>@Tasks.Count() tasks · @Tasks.Count(row => row.WorkflowState == "blocked") blocked</span>
+        <span class="disclosure" aria-hidden="true">@(visible ? "−" : "+")</span>
+    </button>
+    @if (visible && focus is { } current)
+    {
+        <div class="tools">
+            <label>Focus
+                <select value="@current.TaskId" @onchange="e => SelectTask(e.Value?.ToString())">
+                    @foreach (var row in byId.Values)
+                    {
+                        <option value="@row.TaskId">@row.TaskId · @row.Title</option>
+                    }
+                </select>
+            </label>
+            <button type="button" aria-pressed="@(!tracing ? "true" : "false")" @onclick="() => SetTrace(false)">Connections</button>
+            <button type="button" aria-pressed="@(tracing ? "true" : "false")" @onclick="() => SetTrace(true)">Trace blockers</button>
+        </div>
+        <div class="legend">
+            <span>Needs</span><span class="delegates">Delegates to</span><span class="conflict">Possible resource conflict</span>
+        </div>
+        <p class="explanation" role="status">
+            @if (tracing)
+            {
+                <span>Following unfinished prerequisites from @current.TaskId. Delegation alone does not block work.</span>
+            }
+            else
+            {
+                <span>Choose a task to see its connections. Arrows point from a task to its prerequisite or assignment.</span>
+            }
+            @if (nodes.Count == 1) { <span>No matching connections on this board.</span> }
+            @if (edges.Any(e => e.Kind == "conflict")) { <span>Resource names match another claim on this board. Check aliases and external locks.</span> }
+            @if (limited) { <span>Showing a subset of connections. Focus another task to continue.</span> }
+            @if (partialGraph) { <span class="stale">Partial graph · Some board details exceeded the feed limit.</span> }
+        </p>
+        <div class="viewport" @key="(current.TaskId, tracing)" tabindex="0" role="region" aria-label="Task connections">
+            <div class="canvas" style="@($"width:{width}px;height:{height}px")">
+                <svg aria-hidden="true" width="@width" height="@height">
+                    <defs>
+                        <marker id="@arrow" viewBox="0 0 9 10" refX="9" refY="5" markerWidth="6" markerHeight="7" orient="auto">
+                            <path d="M0 0 L9 5 L0 10 Z" fill="context-stroke" />
+                        </marker>
+                    </defs>
+                    @foreach (var edge in edges)
+                    {
+                        <path class="wire @edge.Kind" d="@Route(edge)" marker-end="@(edge.Kind == "conflict" ? null : $"url(#{arrow})")" />
+                    }
+                </svg>
+                @foreach (var node in nodes.Values)
+                {
+                    var item = node.Row;
+                    var selected = item == current;
+                    <button @key="item.TaskId" @ref="node.Button" class="node" type="button" aria-pressed="@(selected ? "true" : "false")"
+                            style="@($"left:{node.X}px;top:{node.Y}px;width:{CardWidth}px;height:{CardHeight}px")"
+                            title="@(item.Title ?? item.TaskId)" @onclick="() => ChooseNode(item.TaskId)">
+                        <span class="meta">
+                            <span class="state" data-state="@State(item)">@State(item)</span>
+                            @if (item.StaleReasons is { Length: > 0 }) { <span class="stale">Check changes</span> }
+                        </span>
+                        <strong>@(string.IsNullOrWhiteSpace(item.Title) ? item.TaskId : item.Title)</strong>
+                        <span class="id">@item.TaskId</span>
+                        <span title="@Owner(item)">@Owner(item)</span>
+                        <span class="visually-hidden">@DescribeLinks(item.TaskId)</span>
+                    </button>
+                }
+            </div>
+        </div>
+        <div class="inspector">
+            <div>
+                <strong>@current.TaskId @current.Title</strong>
+                <p>@Owner(current) · @State(current) · Version @current.Version</p>
+                @if (!string.IsNullOrEmpty(current.Blocker)) { <p>@current.Blocker</p> }
+                @if (WaitingFor(current).ToArray() is { Length: > 0 } needs) { <p>Waiting for @string.Join(", ", needs)</p> }
+                @if (current.RequiredResources is { Length: > 0 } resources) { <p>Resources · @string.Join(", ", resources)</p> }
+                @if (Conflicts(current).Take(VisibleNodes).ToArray() is { Length: > 0 } shared) { <p>Possible resource conflicts · @string.Join(", ", shared)</p> }
+                @if (current.StaleReasons is { Length: > 0 } reasons) { <p class="stale">Check changes · @string.Join(" · ", reasons)</p> }
+            </div>
+            <button type="button" @onclick="() => OpenTask.InvokeAsync(current.TaskId)">Open task ↓</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IEnumerable<DashboardBoardRow> Tasks { get; set; } = [];
+    [Parameter, EditorRequired] public Func<DashboardBoardRow, string> Owner { get; set; } = default!;
+    [Parameter, EditorRequired] public EventCallback<string> OpenTask { get; set; }
+    [Parameter, EditorRequired] public DateTimeOffset Now { get; set; }
+    [Parameter] public string? RequestedTask { get; set; }
+
+    private const int CardWidth = 212, CardHeight = 114, GapX = 74, GapY = 36, Padding = 24;
+    private const int VisibleNodes = 30;
+    private sealed record Node(DashboardBoardRow Row, int X, int Y)
+    {
+        public ElementReference Button;
+    }
+    private sealed record Edge(string From, string To, string Kind);
+
+    private readonly string arrow = $"task-arrow-{Guid.NewGuid():N}";
+    private readonly Dictionary<string, Node> nodes = new(StringComparer.Ordinal);
+    private readonly HashSet<Edge> edges = [];
+    private readonly HashSet<string> completed = new(StringComparer.Ordinal);
+    private Dictionary<string, DashboardBoardRow> byId = new(StringComparer.Ordinal);
+    private ILookup<string, string> holders = default!;
+    private DashboardBoardRow? focus;
+    private string? requested;
+    private bool visible, tracing, limited, partialGraph, focusNode;
+    private int width, height;
+
+    protected override void OnParametersSet()
+    {
+        // Keep a completion through archival while a dependent still references it.
+        completed.IntersectWith(Tasks.SelectMany(row => row.UnfinishedPrerequisites ?? []));
+        foreach (var row in Tasks)
+        {
+            if (row.WorkflowState == "completed") completed.Add(row.TaskId);
+            else completed.Remove(row.TaskId);
+        }
+        if (visible) RefreshGraph();
+    }
+
+    private void ToggleGraph()
+    {
+        visible = !visible;
+        if (visible) RefreshGraph();
+    }
+
+    private void RefreshGraph()
+    {
+        byId = Tasks.ToDictionary(row => row.TaskId, StringComparer.Ordinal);
+        partialGraph = byId.Values.Any(row => row.GraphTruncated);
+        // A claim or prerequisite can change without a new version of the task that needs it.
+        holders = byId.Values.Where(HasClaim)
+            .SelectMany(row => (row.HeldResources is { Length: > 0 } held ? held : row.RequiredResources ?? [])
+                .Select(resource => (resource, row.TaskId)))
+            .ToLookup(pair => pair.resource, pair => pair.TaskId, StringComparer.Ordinal);
+        var selection = requested != RequestedTask || focus is null ? RequestedTask : focus.TaskId;
+        requested = RequestedTask;
+        SelectTask(selection);
+    }
+
+    private bool HasClaim(DashboardBoardRow row) => !string.IsNullOrEmpty(row.Owner) &&
+        (row.LeaseUntil is { } until ? until > Now : row.LeaseActive);
+
+    private IEnumerable<string> WaitingFor(DashboardBoardRow row)
+    {
+        if (row.WorkflowState == "completed") yield break;
+        foreach (var id in (row.Prerequisites ?? []).Union(row.UnfinishedPrerequisites ?? [], StringComparer.Ordinal))
+            if (!completed.Contains(id) && (byId.ContainsKey(id) || row.UnfinishedPrerequisites?.Contains(id) == true))
+                yield return id;
+    }
+
+    private IEnumerable<string> Conflicts(DashboardBoardRow row) => row.WorkflowState == "completed" ? [] :
+        (row.RequiredResources ?? []).SelectMany(resource => holders[resource])
+            .Where(id => id != row.TaskId).Distinct(StringComparer.Ordinal);
+
+    private string State(DashboardBoardRow row) => row.WorkflowState switch
+    {
+        "completed" => "Done",
+        "blocked" => "Blocked",
+        _ when WaitingFor(row).Any() => "Waiting",
+        _ when HasClaim(row) => "Claimed",
+        "ready" => "Ready",
+        _ => "Unreported"
+    };
+
+    private void SetTrace(bool enabled)
+    {
+        tracing = enabled;
+        SelectTask(focus?.TaskId);
+    }
+
+    private void ChooseNode(string id)
+    {
+        if (focus?.TaskId == id) return;
+        focusNode = true;
+        SelectTask(id);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusNode) return;
+        focusNode = false;
+        if (visible && focus is not null && nodes.TryGetValue(focus.TaskId, out var selected))
+            await selected.Button.FocusAsync();
+    }
+
+    private void SelectTask(string? id)
+    {
+        focus = id is not null && byId.TryGetValue(id, out var match) ? match :
+            byId.Values.FirstOrDefault(row => WaitingFor(row).Any()) ??
+            byId.Values.FirstOrDefault(row => row.ParentTaskId != null || row.Prerequisites is { Length: > 0 }) ??
+            byId.Values.FirstOrDefault();
+        nodes.Clear();
+        edges.Clear();
+        limited = false;
+        if (focus is null) return;
+
+        // Breadth first keeps the immediate blockers visible, even in deep or cyclic graphs.
+        var queue = new Queue<(DashboardBoardRow Row, int Level)>();
+        var counts = new Dictionary<int, int>();
+        var visited = new HashSet<string>(StringComparer.Ordinal) { focus.TaskId };
+        AddNode(focus, 0);
+        queue.Enqueue((focus, 0));
+        while (queue.TryDequeue(out var next))
+        {
+            var row = next.Row;
+            var requirements = tracing ? WaitingFor(row) : row.Prerequisites ?? [];
+            foreach (var key in requirements) Connect(key, "needs");
+            foreach (var key in Conflicts(row).Take(VisibleNodes + 1)) Connect(key, "conflict");
+            if (tracing) continue;
+            if (row.ParentTaskId is { } parent) Connect(parent, "delegates", incoming: true);
+            foreach (var other in byId.Values)
+            {
+                if (other.ParentTaskId == row.TaskId) Connect(other.TaskId, "delegates");
+                if (other.Prerequisites?.Contains(row.TaskId) == true) Connect(other.TaskId, "needs", incoming: true);
+            }
+
+            void Connect(string key, string kind, bool incoming = false)
+            {
+                if (row.TaskId == key || !byId.TryGetValue(key, out var target)) return;
+                if (!nodes.ContainsKey(key))
+                {
+                    if (nodes.Count >= VisibleNodes) { limited = true; return; }
+                    AddNode(target, next.Level + 1);
+                }
+                if (tracing && kind == "needs" && visited.Add(key))
+                    queue.Enqueue((target, next.Level + 1));
+                edges.Add(incoming ? new Edge(key, row.TaskId, kind) : new Edge(row.TaskId, key, kind));
+            }
+        }
+        width = nodes.Values.Max(n => n.X) + CardWidth + Padding;
+        height = nodes.Values.Max(n => n.Y) + CardHeight + Padding;
+        // Keep the focal task in the first viewport even for a large fan-out.
+        var center = Math.Min((height - CardHeight) / 2, Padding + CardHeight);
+        nodes[focus.TaskId] = nodes[focus.TaskId] with { Y = center };
+
+        void AddNode(DashboardBoardRow row, int level)
+        {
+            var index = counts.GetValueOrDefault(level);
+            counts[level] = index + 1;
+            nodes.Add(row.TaskId, new Node(row, Padding + level * (CardWidth + GapX), Padding + index * (CardHeight + GapY)));
+        }
+    }
+
+    private string DescribeLinks(string id) => string.Join(". ", edges.Where(e => e.From == id || e.To == id).Select(e =>
+        e.Kind switch
+        {
+            "needs" => e.From == id ? $"Needs {e.To}" : $"Required by {e.From}",
+            "delegates" => e.From == id ? $"Delegates to {e.To}" : $"Delegated from {e.From}",
+            _ => $"Possible resource conflict with {(e.From == id ? e.To : e.From)}"
+        }));
+
+    private string Route(Edge edge)
+    {
+        var from = nodes[edge.From];
+        var to = nodes[edge.To];
+        var offset = CardHeight / 2 + (edge.Kind switch { "needs" => -14, "delegates" => 14, _ => 0 });
+        var y1 = from.Y + offset;
+        var y2 = to.Y + offset;
+        if (Math.Abs(to.X - from.X) == CardWidth + GapX)
+        {
+            var x1 = from.X < to.X ? from.X + CardWidth : from.X;
+            var x2 = from.X < to.X ? to.X : to.X + CardWidth;
+            var mid = (x1 + x2) / 2;
+            return $"M{x1} {y1} C{mid} {y1} {mid} {y2} {x2} {y2}";
+        }
+
+        // Shared prerequisites may be on the same or an earlier level. Route around the cards.
+        var lane = to.Y - GapY / 2;
+        return $"M{from.X} {y1} h-16 V{lane} H{to.X + CardWidth / 2} V{to.Y}";
+    }
+}

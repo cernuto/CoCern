@@ -65,7 +65,16 @@ public abstract class CoordinationGrain(IPersistentState<StateEnvelope<Coordinat
         var candidate = Clone(persistent.State);
         var firstNewEffect = candidate.Effects.Count;
         var priorTaskRevision = Kind == AggregateKinds.Board ? CoordinationStateMachine.TaskRevision(candidate) : null;
-        var reply = ApplyInternal(candidate, caller, operation, args, Now, services.GetService<OrderOptions>() is { Enabled: true });
+        // Only a history read pays for the side table. The board grain serializes this read with its own writes.
+        string? history = null;
+        if (Kind == AggregateKinds.Board && operation == RelayTools.TaskGet && JsonFields.Text(args, "section") is "timeline" or "replay" &&
+            JsonFields.Text(args, "taskId") is { Length: > 0 } taskId && services.GetService<ITaskArchive>() is { } store)
+        {
+            var repository = JsonFields.Text(args, "repositoryId");
+            if (!caller.MayAccess(repository)) return Replies.Error(RelayErrorCodes.RepositoryDenied);
+            history = await store.ReadTaskHistoryAsync(repository, AggregateKinds.BoardOf(this.GetPrimaryKeyString()) ?? AggregateKinds.DefaultBoard, taskId);
+        }
+        var reply = ApplyInternal(candidate, caller, operation, args, Now, services.GetService<OrderOptions>() is { Enabled: true }, history);
         if (reply.Ok && ValidateCandidate(candidate, operation) is { } invalid) return invalid;
         // A read that emitted an effect (a verify's hourly activity report) commits it, or the effect would be lost.
         if (!reply.Ok || !CoordinationStateMachine.RequiresCommit(Kind, operation, priorTaskRevision, candidate) && candidate.Effects.Count == firstNewEffect) return MeasureRead(reply, args);
@@ -203,9 +212,9 @@ public abstract class CoordinationGrain(IPersistentState<StateEnvelope<Coordinat
     }
 
     /// <summary>Applies an operation to this aggregate's working copy, with the hub's archive setting; every call and self-driven check goes through it.</summary>
-    private protected RelayReply ApplyInternal(StateEnvelope<CoordinationDocument> candidate, RelayCaller caller, string operation, JsonObject args, DateTimeOffset now, bool ordersEnabled = false) =>
+    private protected RelayReply ApplyInternal(StateEnvelope<CoordinationDocument> candidate, RelayCaller caller, string operation, JsonObject args, DateTimeOffset now, bool ordersEnabled = false, string? history = null) =>
         CoordinationStateMachine.Apply(candidate, Kind, this.GetPrimaryKeyString(), caller, operation, args, now, ordersEnabled, ArchiveAfterDays,
-            Kind == AggregateKinds.Session ? AttentionHoldMinutes : 0);
+            Kind == AggregateKinds.Session ? AttentionHoldMinutes : 0, history);
 
     /// <summary>
     /// A malformed effect is logged once per effect at Error level (<see cref="EffectDelivery.LogMalformed"/>). One that is retried is also
